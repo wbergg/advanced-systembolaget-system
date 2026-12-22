@@ -44,6 +44,8 @@ type ListFilter struct {
 	MaxPrice  *float64
 	MinAbv    *float64
 	MaxAbv    *float64
+	MinOnline *int // online stock, as of the last lookup
+	MaxOnline *int
 	SortBy    string
 	SortDir   string
 	Page      int
@@ -72,8 +74,8 @@ func (db *DB) UpsertProducts(products []systembolaget.Product) error {
 			country, category_level1, category_level2, category_level3,
 			assortment_text, taste, usage, is_organic, is_news, packaging_level1,
 			assortment, product_launch_date, restricted_parcel_qty,
-			vintage, image_url, synced_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+			vintage, image_url, online_stock, synced_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 	`)
 	if err != nil {
 		return err
@@ -87,7 +89,7 @@ func (db *DB) UpsertProducts(products []systembolaget.Product) error {
 			p.Country, p.CategoryLevel1, p.CategoryLevel2, p.CategoryLevel3,
 			p.AssortmentText, p.Taste, p.Usage, p.IsOrganic, p.IsNews, p.PackagingLevel1,
 			p.Assortment, p.ProductLaunchDate, p.RestrictedParcelQuantity,
-			p.Vintage, p.ImageURL,
+			p.Vintage, p.ImageURL, p.OnlineStock,
 		)
 		if err != nil {
 			return fmt.Errorf("upsert product %s: %w", p.ProductID, err)
@@ -159,6 +161,14 @@ func (f ListFilter) conditions() ([]string, []any) {
 	if f.MaxAbv != nil {
 		where = append(where, "p.alcohol_pct <= ?")
 		args = append(args, *f.MaxAbv)
+	}
+	if f.MinOnline != nil {
+		where = append(where, "p.online_stock >= ?")
+		args = append(args, *f.MinOnline)
+	}
+	if f.MaxOnline != nil {
+		where = append(where, "p.online_stock <= ?")
+		args = append(args, *f.MaxOnline)
 	}
 	if len(f.Countries) > 0 {
 		placeholders := make([]string, len(f.Countries))
@@ -232,6 +242,8 @@ func (db *DB) ListProducts(f ListFilter) ([]ProductWithNote, int, error) {
 		sortCol = "p.category_level1"
 	case "producer":
 		sortCol = "p.producer_name"
+	case "online":
+		sortCol = "p.online_stock"
 	case "launch":
 		sortCol = "p.product_launch_date"
 	}
@@ -244,6 +256,9 @@ func (db *DB) ListProducts(f ListFilter) ([]ProductWithNote, int, error) {
 	orderBy := sortCol + " " + sortDir
 	if f.SortBy == "category" {
 		orderBy += ", p.category_level2 " + sortDir + ", p.category_level3 " + sortDir
+	}
+	if f.SortBy == "online" {
+		orderBy = "p.online_stock IS NULL, " + orderBy // unknown last either way
 	}
 	// Tie-breakers keep paging stable when many products share the sort value.
 	orderBy += ", p.name_bold, p.product_id"
@@ -371,6 +386,21 @@ func (db *DB) DistinctValues(column string) ([]string, error) {
 		vals = append(vals, v)
 	}
 	return vals, rows.Err()
+}
+
+// SaveOnlineStock stores freshly looked up online stock, by product ID.
+func (db *DB) SaveOnlineStock(stock map[string]systembolaget.OnlineStock) error {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for id, s := range stock {
+		if _, err := tx.Exec("UPDATE products SET online_stock = ? WHERE product_id = ?", s.Quantity(), id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ProductsNotIn returns the stored products matching f that are missing from

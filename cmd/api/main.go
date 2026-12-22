@@ -113,7 +113,7 @@ func main() {
 			authed.PUT("/me/password", authHandler.ChangePassword)
 
 			authed.GET("/products", listProducts(database))
-			authed.GET("/products/online-stock", onlineStock())
+			authed.GET("/products/online-stock", onlineStock(database))
 			authed.GET("/products/distinct/:column", distinctValues(database))
 			authed.GET("/products/by-number/:number", getProductByNumber(database))
 			authed.GET("/products/:id", getProduct(database))
@@ -289,6 +289,12 @@ func listProducts(database *db.DB) gin.HandlerFunc {
 			p, _ := strconv.ParseFloat(v, 64)
 			f.MaxAbv = &p
 		}
+		if n, err := strconv.Atoi(c.Query("minOnline")); err == nil {
+			f.MinOnline = &n
+		}
+		if n, err := strconv.Atoi(c.Query("maxOnline")); err == nil {
+			f.MaxOnline = &n
+		}
 
 		products, total, err := database.ListProducts(f)
 		if err != nil {
@@ -348,7 +354,7 @@ func distinctValues(database *db.DB) gin.HandlerFunc {
 
 // onlineStock returns the current online stock, by product ID, of the products
 // with the given comma-separated numbers.
-func onlineStock() gin.HandlerFunc {
+func onlineStock(database *db.DB) gin.HandlerFunc {
 	var cache systembolaget.StockCache
 	return func(c *gin.Context) {
 		var numbers []string
@@ -370,6 +376,10 @@ func onlineStock() gin.HandlerFunc {
 		if err != nil {
 			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 			return
+		}
+		// Keeps the stock filter and sorting up to date for what people look at.
+		if err := database.SaveOnlineStock(stock); err != nil {
+			log.Printf("saving online stock: %v", err)
 		}
 		c.JSON(http.StatusOK, stock)
 	}

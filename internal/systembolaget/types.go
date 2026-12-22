@@ -44,6 +44,7 @@ type Product struct {
 	RestrictedParcelQuantity int     `json:"restrictedParcelQuantity"`
 	Vintage                  *string `json:"vintage"`
 	ImageURL                 string  `json:"imageUrl,omitempty"`
+	OnlineStock              *int    `json:"onlineStock,omitempty"` // see OnlineStock.Quantity
 }
 
 type RawProduct struct {

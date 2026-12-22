@@ -20,6 +20,15 @@ type OnlineStock struct {
 	FromSupplier bool   `json:"fromSupplier"`
 }
 
+// Quantity is how many can be ordered online: 0 if it can't be ordered at all,
+// nil if that isn't known.
+func (s OnlineStock) Quantity() *int {
+	if s.Reason != "" {
+		return new(int)
+	}
+	return s.Stock
+}
+
 const (
 	stockBatchSize = 20
 	stockMaxAge    = 5 * time.Minute
@@ -64,8 +73,7 @@ func (c *StockCache) Get(apiKey string, numbers []string) (map[string]OnlineStoc
 	c.mu.Unlock()
 
 	var lastErr error
-	batches := (len(missing) + stockBatchSize - 1) / stockBatchSize
-	inParallel(batches, func(i int) {
+	inParallel(batchCount(len(missing)), func(i int) {
 		batch := missing[i*stockBatchSize : min((i+1)*stockBatchSize, len(missing))]
 		fetched, err := fetchStockBatch(apiKey, batch)
 
@@ -89,6 +97,11 @@ func (c *StockCache) Get(apiKey string, numbers []string) (map[string]OnlineStoc
 		return nil, lastErr
 	}
 	return result, nil
+}
+
+// batchCount is how many batches n products make.
+func batchCount(n int) int {
+	return (n + stockBatchSize - 1) / stockBatchSize
 }
 
 // fetchStockBatch fetches a batch, isolating products that can't be looked up.

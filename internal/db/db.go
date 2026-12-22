@@ -223,6 +223,10 @@ CREATE TABLE IF NOT EXISTS audit_log (
 	// Replaces the discontinued flag, which some databases have.
 	conn.Exec("UPDATE products SET unavailable = 'discontinued', discontinued = 0 WHERE discontinued = 1")
 
+	// Migration: quantity available online when last looked up. NULL if unknown,
+	// as for products sent from the supplier.
+	conn.Exec("ALTER TABLE products ADD COLUMN online_stock INTEGER")
+
 	// Migration: archived events (preserve roll/score history without deletion)
 	conn.Exec("ALTER TABLE events ADD COLUMN archived_at DATETIME")
 

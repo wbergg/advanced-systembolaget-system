@@ -4,6 +4,8 @@ const reasons: Record<string, { short: string; long: string }> = {
   NotSaleStarted: { short: 'Not yet', long: 'Not released yet' },
   TemporaryOutOfStock: { short: 'Out', long: 'Temporarily out of stock' },
   OrderStockBalanceZero: { short: 'Out', long: 'Temporarily out of stock' },
+  SupplierTemporaryNotAvailable: { short: 'Out', long: 'Temporarily out of stock at the supplier' },
+  SupplierNotAvailable: { short: 'Gone', long: 'No longer available from the supplier' },
   OutOfStockOnline: { short: 'Gone', long: 'Discontinued online' },
 }
 

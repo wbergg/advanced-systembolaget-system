@@ -184,6 +184,8 @@ export interface ListParams {
   maxPrice?: number
   minAbv?: number
   maxAbv?: number
+  minOnline?: number
+  maxOnline?: number
   sortBy?: string
   sortDir?: string
   page?: number
@@ -214,6 +216,8 @@ export async function getProducts(params: ListParams): Promise<ProductsResponse>
   if (params.packaging && params.packaging.length > 0) q.set('packaging', params.packaging.join(','))
   if (params.volume && params.volume.length > 0) q.set('volume', params.volume.join(','))
   if (params.release) q.set('release', params.release)
+  if (params.minOnline != null) q.set('minOnline', String(params.minOnline))
+  if (params.maxOnline != null) q.set('maxOnline', String(params.maxOnline))
 
   const res = await authFetch(`/api/products?${q}`)
   if (!res.ok) throw new Error(await res.text())

@@ -39,6 +39,8 @@ const packagingFilter = ref<string[]>([])
 const volumeFilter = ref<string[]>([])
 const minAbv = ref<number | undefined>()
 const maxAbv = ref<number | undefined>()
+const minOnline = ref<number | undefined>()
+const maxOnline = ref<number | undefined>()
 
 const releaseFilter = ref<ListParams['release'] | null>(null)
 const releaseOptions = [
@@ -103,6 +105,10 @@ function collapseAll() {
   expandedRows.value = {}
 }
 
+function toQuantity(text: string | undefined): number | undefined {
+  return text && /^\d+$/.test(text.trim()) ? Number(text) : undefined
+}
+
 // Maps column field names to backend sort keys
 const colSortMap: Record<string, string> = {
   productNameBold: 'name',
@@ -112,6 +118,7 @@ const colSortMap: Record<string, string> = {
   volume: 'volume',
   categoryLevel1: 'category',
   country: 'country',
+  onlineStock: 'online',
 }
 
 function toggleSort(field: string) {
@@ -168,6 +175,8 @@ async function loadData() {
       maxPrice: maxPrice.value,
       minAbv: minAbv.value,
       maxAbv: maxAbv.value,
+      minOnline: minOnline.value,
+      maxOnline: maxOnline.value,
       sortBy: sortField.value,
       sortDir: sortDir.value,
       page: page.value,
@@ -197,7 +206,7 @@ function onPage(event: { page: number; rows: number }) {
 }
 
 let textTimeout: ReturnType<typeof setTimeout>
-watch([search, nameFilter, producerFilter], () => {
+watch([search, nameFilter, producerFilter, minOnline, maxOnline], () => {
   clearTimeout(textTimeout)
   textTimeout = setTimeout(() => {
     page.value = 1
@@ -261,6 +270,8 @@ function resetFilters() {
   maxPrice.value = undefined
   minAbv.value = undefined
   maxAbv.value = undefined
+  minOnline.value = undefined
+  maxOnline.value = undefined
   nameFilter.value = ''
   producerFilter.value = ''
   countryFilter.value = []
@@ -353,6 +364,14 @@ onMounted(() => {
       <div class="filter-group">
         <label>Max ABV%:</label>
         <InputText :modelValue="maxAbv != null ? String(maxAbv) : ''" @update:modelValue="v => maxAbv = v ? Number(v) : undefined" placeholder="∞" />
+      </div>
+      <div class="filter-group" title="Quantity as of the last sync, or the last time the product was shown">
+        <label>Min online:</label>
+        <InputText :modelValue="minOnline != null ? String(minOnline) : ''" @update:modelValue="v => minOnline = toQuantity(v)" placeholder="0" />
+      </div>
+      <div class="filter-group" title="Quantity as of the last sync, or the last time the product was shown">
+        <label>Max online:</label>
+        <InputText :modelValue="maxOnline != null ? String(maxOnline) : ''" @update:modelValue="v => maxOnline = toQuantity(v)" placeholder="∞" />
       </div>
       <div class="filter-actions">
         <Button label="Reset Filters" severity="danger" size="small" @click="resetFilters" />
@@ -460,7 +479,12 @@ onMounted(() => {
         </template>
       </Column>
       <Column field="packagingLevel1" style="width: 120px" header="Pkg" />
-      <Column header="Online" style="width: 90px">
+      <Column field="onlineStock" style="width: 100px">
+        <template #header>
+          <span class="sort-header" :class="{ active: isSorted('onlineStock') }" @click="toggleSort('onlineStock')">
+            Online <i :class="sortIcon('onlineStock')"></i>
+          </span>
+        </template>
         <template #body="{ data }">
           <i v-if="loadingStock" class="pi pi-spin pi-spinner stock-none"></i>
           <span v-else :class="describeStock(onlineStock[data.productId]).orderable ? 'stock-ok' : 'stock-none'" :title="describeStock(onlineStock[data.productId]).long">

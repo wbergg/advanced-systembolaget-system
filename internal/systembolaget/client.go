@@ -173,7 +173,7 @@ func FetchAll(apiKey string, query url.Values, progress ProgressFunc, check func
 	}
 
 	// Before merging below, or an unavailable product could replace a live one.
-	all := dropUnavailable(apiKey, candidates, check)
+	all := checkAvailability(apiKey, candidates, check)
 	onSale := make(map[string]bool, len(all))
 	for _, p := range all {
 		onSale[p.ProductID] = true
@@ -202,9 +202,9 @@ func FetchAll(apiKey string, query url.Values, progress ProgressFunc, check func
 	return deduped, onSale, nil
 }
 
-// dropUnavailable removes products that can't be bought. Those whose status
-// can't be fetched are kept.
-func dropUnavailable(apiKey string, products []Product, progress func(done, total int)) []Product {
+// checkAvailability removes products that can't be bought and fills in the
+// online stock of the others. Products whose status can't be fetched are kept.
+func checkAvailability(apiKey string, products []Product, progress func(done, total int)) []Product {
 	var (
 		mu      sync.Mutex
 		done    int
@@ -212,19 +212,41 @@ func dropUnavailable(apiKey string, products []Product, progress func(done, tota
 		lastErr error
 		drop    = make([]bool, len(products))
 	)
-	inParallel(len(products), func(i int) {
-		status, err := FetchStatus(apiKey, ProductRef{products[i].ProductID, products[i].ProductNumber})
-
-		mu.Lock()
-		defer mu.Unlock()
-		drop[i] = err == nil && status != OnSale
-		if err != nil {
-			failed++
-			lastErr = err
+	inParallel(batchCount(len(products)), func(b int) {
+		start := b * stockBatchSize
+		batch := products[start:min(start+stockBatchSize, len(products))]
+		numbers := make([]string, len(batch))
+		for i, p := range batch {
+			numbers[i] = p.ProductNumber
 		}
-		done++
-		if progress != nil {
-			progress(done, len(products))
+		// On failure every product is checked on its own below.
+		stock, _ := fetchStockBatch(apiKey, numbers)
+
+		for i := range batch {
+			p := &batch[i]
+			entry := stock[p.ProductNumber]
+			known := entry.productID == p.ProductID
+			if known {
+				p.OnlineStock = entry.stock.Quantity()
+			}
+			// The cart is only trusted to say that a product can be bought. It
+			// also turns down products that some stores still sell.
+			status, err := OnSale, error(nil)
+			if !known || entry.stock.Reason != "" && entry.stock.Reason != "NotSaleStarted" {
+				status, err = FetchStatus(apiKey, ProductRef{p.ProductID, p.ProductNumber})
+			}
+
+			mu.Lock()
+			drop[start+i] = err == nil && status != OnSale
+			if err != nil {
+				failed++
+				lastErr = err
+			}
+			done++
+			if progress != nil {
+				progress(done, len(products))
+			}
+			mu.Unlock()
 		}
 	})
 	if failed > 0 {
