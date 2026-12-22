@@ -9,9 +9,10 @@ import Select from 'primevue/select'
 import ProductDetail from './ProductDetail.vue'
 import ReleaseBadge from './ReleaseBadge.vue'
 import Button from 'primevue/button'
-import { getProducts, getDistinctValues, addToSharedList, deleteProduct, type Product, type ListParams } from '../api/client'
+import { getProducts, getDistinctValues, getOnlineStock, addToSharedList, deleteProduct, type Product, type ListParams, type OnlineStock } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 import { buildCategoryTree, categoryLabel, deselectPath, pathsToKeys, selectPath } from '../utils/categoryTree'
+import { describeStock } from '../utils/onlineStock'
 
 const authStore = useAuthStore()
 const props = defineProps<{ activeSharedListId?: number }>()
@@ -135,6 +136,28 @@ function isSorted(field: string): boolean {
   return sortField.value === (colSortMap[field] || field)
 }
 
+// Online stock changes all the time, so it is looked up live for the products on
+// screen. That takes seconds, so the table doesn't wait for it.
+const onlineStock = ref<Record<string, OnlineStock>>({})
+const loadingStock = ref(false)
+let stockRequest = 0
+
+async function loadOnlineStock() {
+  const request = ++stockRequest
+  const numbers = products.value.map(p => p.productNumber).filter(n => /^\d+$/.test(n))
+  onlineStock.value = {}
+  loadingStock.value = numbers.length > 0
+  if (numbers.length === 0) return
+  try {
+    const stock = await getOnlineStock(numbers)
+    if (request === stockRequest) onlineStock.value = stock
+  } catch (e) {
+    console.error('Failed to load online stock:', e)
+  } finally {
+    if (request === stockRequest) loadingStock.value = false
+  }
+}
+
 async function loadData() {
   loading.value = true
   try {
@@ -159,6 +182,7 @@ async function loadData() {
     const res = await getProducts(params)
     products.value = res.products || []
     totalRecords.value = res.total
+    loadOnlineStock()
   } catch (e) {
     console.error('Failed to load products:', e)
   } finally {
@@ -436,6 +460,14 @@ onMounted(() => {
         </template>
       </Column>
       <Column field="packagingLevel1" style="width: 120px" header="Pkg" />
+      <Column header="Online" style="width: 90px">
+        <template #body="{ data }">
+          <i v-if="loadingStock" class="pi pi-spin pi-spinner stock-none"></i>
+          <span v-else :class="describeStock(onlineStock[data.productId]).orderable ? 'stock-ok' : 'stock-none'" :title="describeStock(onlineStock[data.productId]).long">
+            {{ describeStock(onlineStock[data.productId]).short }}
+          </span>
+        </template>
+      </Column>
       <Column header="" :style="{ width: authStore.isAdmin ? '120px' : '90px' }">
         <template #body="{ data }">
           <div style="display: flex; gap: 0.25rem;">
@@ -451,7 +483,7 @@ onMounted(() => {
 
       <template #expansion="{ data }">
         <div style="max-width: 700px;">
-          <ProductDetail :product="data" @updated="loadData" />
+          <ProductDetail :product="data" :onlineStock="loadingStock ? 'Checking...' : describeStock(onlineStock[data.productId]).long" @updated="loadData" />
         </div>
       </template>
 
@@ -470,6 +502,15 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
+}
+
+.stock-ok {
+  color: var(--success);
+  font-weight: 600;
+}
+
+.stock-none {
+  color: var(--text-muted);
 }
 
 .expand-buttons {

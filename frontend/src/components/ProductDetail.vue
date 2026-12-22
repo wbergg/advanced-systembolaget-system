@@ -4,7 +4,7 @@ import Button from 'primevue/button'
 import { updateNote, getComments, addComment, deleteComment, type Product, type Comment } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 
-const props = defineProps<{ product: Product }>()
+const props = defineProps<{ product: Product; onlineStock: string }>()
 const emit = defineEmits<{ updated: [] }>()
 
 // Systembolaget redirects /<number> to the product's page. Products added by
@@ -83,6 +83,7 @@ onMounted(loadComments)
       <p><strong>Price:</strong> {{ product.price }} kr &middot; <strong>Volume:</strong> {{ product.volumeText }} &middot; <strong>ABV:</strong> {{ product.alcoholPercentage }}%</p>
       <p><strong>Category:</strong> {{ [product.categoryLevel1, product.categoryLevel2, product.categoryLevel3].filter(Boolean).join(' / ') }}</p>
       <p><strong>Country:</strong> {{ product.country }}</p>
+      <p><strong>Online stock:</strong> {{ onlineStock }}</p>
       <p v-if="product.assortmentText"><strong>Assortment:</strong> {{ product.assortmentText }}</p>
       <p v-if="product.taste"><strong>Taste:</strong> {{ product.taste }}</p>
       <p v-if="product.usage"><strong>Usage:</strong> {{ product.usage }}</p>

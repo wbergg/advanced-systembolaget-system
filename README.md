@@ -71,7 +71,7 @@ The frontend is embedded into the Go binary via `go:embed` and served as a singl
 
 ### Product search & sync
 
-Search and filter the full Systembolaget catalog. Sync products from Systembolaget's API directly from the web UI (with real-time progress via SSE). Filters include category at every level (e.g. Öl, Öl / Ale, Öl / Ljus lager / Internationell stil), price range, ABV%, country, packaging, release (available now or upcoming), producer, vintage, and free text. Products not released yet carry a badge with their release date.
+Search and filter the full Systembolaget catalog. Sync products from Systembolaget's API directly from the web UI (with real-time progress via SSE). Filters include category at every level (e.g. Öl, Öl / Ale, Öl / Ljus lager / Internationell stil), price range, ABV%, country, packaging, release (available now or upcoming), producer, vintage, and free text. Products not released yet carry a badge with their release date. The quantity available online is looked up live for the products on screen.
 
 Products marked "Varan har utgått online" at Systembolaget are not synced, even if some stores still have bottles left. Nor are products that are out of stock online and not sold in any store.
 
@@ -121,7 +121,7 @@ All endpoints are under `/api/`. Authentication uses JWT tokens (24h expiry).
 | Area | Endpoints |
 |------|-----------|
 | Auth | `POST /login`, `GET /me`, `PUT /me/password` |
-| Products | `GET /products`, `GET /products/:id`, `GET /products/distinct/:column`, `PATCH /products/:id/notes` |
+| Products | `GET /products`, `GET /products/:id`, `GET /products/distinct/:column`, `GET /products/online-stock`, `PATCH /products/:id/notes` |
 | Comments | `GET /products/:id/comments`, `POST /products/:id/comments` |
 | Sync | `POST /sync` (SSE), `GET /sync/options`, `POST /key/refresh`, `GET /key/status` |
 | Events | CRUD on `/events`, attendees, beers, scores, list import, locking, `POST /events/:id/archive`, `POST /events/:id/unarchive` |

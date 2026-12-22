@@ -220,6 +220,19 @@ export async function getProducts(params: ListParams): Promise<ProductsResponse>
   return res.json()
 }
 
+export interface OnlineStock {
+  stock: number | null
+  reason: string // why it can't be ordered online, empty if it can
+  fromSupplier: boolean
+}
+
+/** Current online stock by product ID. Products without an answer are missing. */
+export async function getOnlineStock(numbers: string[]): Promise<Record<string, OnlineStock>> {
+  const res = await authFetch(`/api/products/online-stock?${new URLSearchParams({ numbers: numbers.join(',') })}`)
+  if (!res.ok) throw new Error(await res.text())
+  return res.json()
+}
+
 export async function getDistinctValues(column: string): Promise<string[]> {
   const res = await authFetch(`/api/products/distinct/${column}`)
   if (!res.ok) throw new Error(await res.text())

@@ -113,6 +113,7 @@ func main() {
 			authed.PUT("/me/password", authHandler.ChangePassword)
 
 			authed.GET("/products", listProducts(database))
+			authed.GET("/products/online-stock", onlineStock())
 			authed.GET("/products/distinct/:column", distinctValues(database))
 			authed.GET("/products/by-number/:number", getProductByNumber(database))
 			authed.GET("/products/:id", getProduct(database))
@@ -342,6 +343,35 @@ func distinctValues(database *db.DB) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, vals)
+	}
+}
+
+// onlineStock returns the current online stock, by product ID, of the products
+// with the given comma-separated numbers.
+func onlineStock() gin.HandlerFunc {
+	var cache systembolaget.StockCache
+	return func(c *gin.Context) {
+		var numbers []string
+		for _, n := range strings.Split(c.Query("numbers"), ",") {
+			if n != "" {
+				numbers = append(numbers, n)
+			}
+		}
+		if len(numbers) > 100 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "at most 100 products at a time"})
+			return
+		}
+		cfg, err := systembolaget.LoadConfig(configFile)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("no API key configured: %v", err)})
+			return
+		}
+		stock, err := cache.Get(cfg.APIKey, numbers)
+		if err != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, stock)
 	}
 }
 

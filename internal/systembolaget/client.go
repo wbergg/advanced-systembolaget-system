@@ -1,6 +1,7 @@
 package systembolaget
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -479,6 +480,30 @@ func getJSON(apiKey, u string, out any) error {
 	if err != nil {
 		return err
 	}
+	return doJSON(apiKey, req, out)
+}
+
+func postJSON(apiKey, u string, body, out any) error {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest("POST", u, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return doJSON(apiKey, req, out)
+}
+
+// statusError is an unexpected HTTP status from the API.
+type statusError int
+
+func (e statusError) Error() string {
+	return fmt.Sprintf("API returned status %d", int(e))
+}
+
+func doJSON(apiKey string, req *http.Request, out any) error {
 	req.Header.Set("Ocp-Apim-Subscription-Key", apiKey)
 	req.Header.Set("Origin", SystembolagetURL)
 	req.Header.Set("Accept", "application/json")
@@ -493,7 +518,7 @@ func getJSON(apiKey, u string, out any) error {
 		return fmt.Errorf("API key invalid or expired")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("API returned status %d", resp.StatusCode)
+		return statusError(resp.StatusCode)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return fmt.Errorf("decode failed: %w", err)
