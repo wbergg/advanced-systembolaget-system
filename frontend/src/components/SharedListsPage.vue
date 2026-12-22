@@ -6,6 +6,7 @@ import Dialog from 'primevue/dialog'
 import Textarea from 'primevue/textarea'
 import Checkbox from 'primevue/checkbox'
 import { useAuthStore } from '../stores/auth'
+import ReleaseBadge from './ReleaseBadge.vue'
 import {
   listSharedLists, createSharedList, getSharedList, deleteSharedList,
   removeFromSharedList, addToSharedList,
@@ -493,6 +494,7 @@ onMounted(loadLists)
             <td>
               <strong>{{ item.productNameBold }}</strong><span v-if="item.productNameThin" class="text-muted">&nbsp;{{ item.productNameThin }}</span>
               <span v-if="item.unavailable" class="badge-unavailable" style="margin-left: 0.5rem">{{ unavailableText[item.unavailable] }}</span>
+              <ReleaseBadge :date="item.productLaunchDate" style="margin-left: 0.5rem" />
               <br><span class="text-small text-muted">{{ item.producerName }}</span>
             </td>
             <td class="text-muted">{{ categoryText(item) }}</td>

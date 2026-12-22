@@ -250,6 +250,7 @@ func listProducts(database *db.DB) gin.HandlerFunc {
 			Search:   c.Query("search"),
 			SortBy:   c.DefaultQuery("sortBy", "name"),
 			SortDir:  c.DefaultQuery("sortDir", "asc"),
+			Release:  c.Query("release"),
 			Name:     c.Query("name"),
 			Producer: c.Query("producer"),
 		}

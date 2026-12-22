@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
 import { getPublicSharedList, type SharedList, type SharedListItem } from '../api/client'
+import ReleaseBadge from './ReleaseBadge.vue'
 
 const props = defineProps<{ uuid: string }>()
 
@@ -39,7 +40,7 @@ function slugify(str: string) {
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 }
 
-const unavailableText = { discontinued: 'Utgått', local: 'Lokal vara', soldout: 'Slut' }
+const unavailableText = { discontinued: 'Discontinued', local: 'Local only', soldout: 'Sold out' }
 
 // Not for discontinued products: their number may now belong to another one.
 function productUrl(item: SharedListItem) {
@@ -128,6 +129,7 @@ function tastePreview(item: SharedListItem) {
               <div class="sb-card-badges">
                 <span v-if="item.isOrganic" class="sb-badge sb-badge-eco">Ekologisk</span>
                 <span v-if="item.unavailable" class="badge-unavailable">{{ unavailableText[item.unavailable] }}</span>
+                <ReleaseBadge :date="item.productLaunchDate" />
               </div>
               <p class="sb-card-category">{{ item.categoryLevel1 }} &middot; {{ item.categoryLevel2 }}</p>
               <h3 class="sb-card-name">
@@ -164,7 +166,7 @@ function tastePreview(item: SharedListItem) {
               <h3 class="sb-list-name">
                 {{ item.productNameBold }}<span v-if="item.productNameThin" class="sb-card-name-thin">&nbsp;{{ item.productNameThin }}</span>
               </h3>
-              <p class="sb-list-producer">{{ item.producerName }} <span v-if="item.unavailable" class="badge-unavailable">{{ unavailableText[item.unavailable] }}</span></p>
+              <p class="sb-list-producer">{{ item.producerName }} <span v-if="item.unavailable" class="badge-unavailable">{{ unavailableText[item.unavailable] }}</span> <ReleaseBadge :date="item.productLaunchDate" /></p>
             </div>
             <div class="sb-list-right">
               <span class="sb-list-price">{{ item.price.toFixed(2) }} kr</span>

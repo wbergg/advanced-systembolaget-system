@@ -71,7 +71,7 @@ The frontend is embedded into the Go binary via `go:embed` and served as a singl
 
 ### Product search & sync
 
-Search and filter the full Systembolaget catalog. Sync products from Systembolaget's API directly from the web UI (with real-time progress via SSE). Filters include category at every level (e.g. Öl, Öl / Ale, Öl / Ljus lager / Internationell stil), price range, ABV%, country, packaging, producer, vintage, and free text.
+Search and filter the full Systembolaget catalog. Sync products from Systembolaget's API directly from the web UI (with real-time progress via SSE). Filters include category at every level (e.g. Öl, Öl / Ale, Öl / Ljus lager / Internationell stil), price range, ABV%, country, packaging, release (available now or upcoming), producer, vintage, and free text. Products not released yet carry a badge with their release date.
 
 Products marked "Varan har utgått online" at Systembolaget are not synced, even if some stores still have bottles left. Nor are products that are out of stock online and not sold in any store.
 

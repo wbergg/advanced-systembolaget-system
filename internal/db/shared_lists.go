@@ -47,6 +47,7 @@ type SharedListItem struct {
 	Usage           string  `json:"usage"`
 	IsOrganic       bool    `json:"isOrganic"`
 	Unavailable     string  `json:"unavailable"` // a systembolaget.Status
+	LaunchDate      string  `json:"productLaunchDate"`
 	Quantity        int     `json:"quantity"`
 	AddedBy         string  `json:"addedBy"`
 	AddedAt         string  `json:"addedAt"`
@@ -228,7 +229,7 @@ func (db *DB) getSharedListItems(listID int) ([]SharedListItem, error) {
 		SELECT sli.product_id, p.product_number, p.name_bold, p.name_thin, p.producer_name,
 			p.price, p.volume, p.volume_text, p.alcohol_pct,
 			p.country, p.category_level1, p.category_level2,
-			p.packaging_level1, p.image_url, p.taste, p.usage, p.is_organic, p.unavailable,
+			p.packaging_level1, p.image_url, p.taste, p.usage, p.is_organic, p.unavailable, COALESCE(p.product_launch_date, ''),
 			sli.quantity, COALESCE(u.username, ''), sli.added_at
 		FROM shared_list_items sli
 		JOIN products p ON p.product_id = sli.product_id
@@ -251,7 +252,7 @@ func (db *DB) getSharedListItems(listID int) ([]SharedListItem, error) {
 			&item.ProductID, &item.ProductNumber, &item.ProductNameBold, &nameThin, &item.ProducerName,
 			&item.Price, &item.Volume, &item.VolumeText, &item.AlcoholPct,
 			&item.Country, &item.CategoryLevel1, &item.CategoryLevel2,
-			&item.PackagingLevel1, &item.ImageURL, &taste, &usage, &isOrganic, &item.Unavailable,
+			&item.PackagingLevel1, &item.ImageURL, &taste, &usage, &isOrganic, &item.Unavailable, &item.LaunchDate,
 			&item.Quantity, &item.AddedBy, &item.AddedAt,
 		); err != nil {
 			return nil, err

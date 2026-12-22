@@ -5,7 +5,9 @@ import Column from 'primevue/column'
 import InputText from 'primevue/inputtext'
 import TreeSelect from 'primevue/treeselect'
 import MultiSelect from 'primevue/multiselect'
+import Select from 'primevue/select'
 import ProductDetail from './ProductDetail.vue'
+import ReleaseBadge from './ReleaseBadge.vue'
 import Button from 'primevue/button'
 import { getProducts, getDistinctValues, addToSharedList, deleteProduct, type Product, type ListParams } from '../api/client'
 import { useAuthStore } from '../stores/auth'
@@ -36,6 +38,12 @@ const packagingFilter = ref<string[]>([])
 const volumeFilter = ref<string[]>([])
 const minAbv = ref<number | undefined>()
 const maxAbv = ref<number | undefined>()
+
+const releaseFilter = ref<ListParams['release'] | null>(null)
+const releaseOptions = [
+  { label: 'Available now', value: 'available' },
+  { label: 'Upcoming', value: 'upcoming' },
+]
 
 const categoryPaths = ref<string[]>([])
 const countryOptions = ref<string[]>([])
@@ -83,6 +91,15 @@ function onCategorySelect(node: { key: string }) {
 
 function onCategoryUnselect(node: { key: string }) {
   categoryFilter.value = deselectPath(categoryTree.value, categoryFilter.value, node.key)
+}
+
+// Expands every product on the current page.
+function expandAll() {
+  expandedRows.value = Object.fromEntries(products.value.map(p => [p.productId, true]))
+}
+
+function collapseAll() {
+  expandedRows.value = {}
 }
 
 // Maps column field names to backend sort keys
@@ -137,6 +154,7 @@ async function loadData() {
       country: countryFilter.value.length > 0 ? countryFilter.value : undefined,
       packaging: packagingFilter.value.length > 0 ? packagingFilter.value : undefined,
       volume: volumeFilter.value.length > 0 ? volumeFilter.value : undefined,
+      release: releaseFilter.value ?? undefined,
     }
     const res = await getProducts(params)
     products.value = res.products || []
@@ -163,7 +181,19 @@ watch([search, nameFilter, producerFilter], () => {
   }, 300)
 })
 
-watch([categoryFilter, minPrice, maxPrice, minAbv, maxAbv, countryFilter, packagingFilter, volumeFilter], () => {
+// List upcoming products in the order they are released. Must come before the
+// watcher below, which loads the data.
+watch(releaseFilter, (value) => {
+  if (value === 'upcoming') {
+    sortField.value = 'launch'
+    sortDir.value = 'asc'
+  } else if (sortField.value === 'launch') {
+    sortField.value = 'name'
+    sortDir.value = 'asc'
+  }
+})
+
+watch([categoryFilter, minPrice, maxPrice, minAbv, maxAbv, countryFilter, packagingFilter, volumeFilter, releaseFilter], () => {
   page.value = 1
   loadData()
 })
@@ -212,6 +242,7 @@ function resetFilters() {
   countryFilter.value = []
   packagingFilter.value = []
   volumeFilter.value = []
+  releaseFilter.value = null
   sortField.value = 'name'
   sortDir.value = 'asc'
   page.value = 1
@@ -280,6 +311,10 @@ onMounted(() => {
         <MultiSelect v-model="packagingFilter" :options="packagingOptions.map(v => ({ label: v, value: v }))" optionLabel="label" optionValue="value" placeholder="All" :maxSelectedLabels="2" />
       </div>
       <div class="filter-group">
+        <label>Release:</label>
+        <Select v-model="releaseFilter" :options="releaseOptions" optionLabel="label" optionValue="value" placeholder="All" showClear />
+      </div>
+      <div class="filter-group">
         <label>Min price:</label>
         <InputText :modelValue="minPrice != null ? String(minPrice) : ''" @update:modelValue="v => minPrice = v ? Number(v) : undefined" placeholder="0" />
       </div>
@@ -306,7 +341,13 @@ onMounted(() => {
       <i class="pi pi-times" style="cursor: pointer; margin-left: auto; font-size: 0.75rem;" @click="errorMsg = ''"></i>
     </div>
 
-    <div class="results-count">{{ totalRecords }} product{{ totalRecords === 1 ? '' : 's' }}</div>
+    <div class="table-toolbar">
+      <div class="results-count">{{ totalRecords }} product{{ totalRecords === 1 ? '' : 's' }}</div>
+      <div class="expand-buttons">
+        <Button label="Expand all" icon="pi pi-angle-double-down" size="small" severity="secondary" text title="Expand all products on this page" :disabled="products.length === 0" @click="expandAll" />
+        <Button label="Collapse all" icon="pi pi-angle-double-up" size="small" severity="secondary" text :disabled="Object.keys(expandedRows).length === 0" @click="collapseAll" />
+      </div>
+    </div>
 
     <DataTable
       :value="products"
@@ -337,6 +378,7 @@ onMounted(() => {
         <template #body="{ data }">
           {{ data.productNameBold }}
           <span v-if="data.productNameThin" style="color: var(--text-muted)"> {{ data.productNameThin }}</span>
+          <ReleaseBadge :date="data.productLaunchDate" style="margin-left: 0.5rem" />
           <span v-if="data.isNews" class="badge-news" style="margin-left: 0.5rem">NY</span>
           <span v-if="data.isOrganic" class="badge-organic" style="margin-left: 0.5rem">EKO</span>
           <i v-if="data.note" class="pi pi-comment" style="margin-left: 0.5rem; color: var(--text-faint); font-size: 0.8rem" title="Has note"></i>
@@ -423,6 +465,18 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.table-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.expand-buttons {
+  display: flex;
+  gap: 0.25rem;
+}
+
 .sort-header {
   cursor: pointer;
   user-select: none;

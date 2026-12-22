@@ -43,6 +43,7 @@ type RollTurn struct {
 	VolumeText      string   `json:"volumeText"`
 	Style           string   `json:"style"`
 	ImageURL        string   `json:"imageUrl"`
+	LaunchDate      string   `json:"productLaunchDate,omitempty"` // only set on the pending turn
 	Status          string   `json:"status"`
 	CanVeto         bool     `json:"canVeto"`
 	CreatedAt       string   `json:"createdAt"`
@@ -148,7 +149,7 @@ func (db *DB) GetRollState(eventID int) (*RollState, error) {
 	var userVetoCount int
 	pendingErr := db.conn.QueryRow(`
 		SELECT rt.id, rt.event_id, rt.pool_id, rt.user_id, u.username,
-			p.name_bold, p.name_thin, p.producer_name, p.country, p.alcohol_pct, p.volume, p.volume_text, COALESCE(p.category_level3, ''), COALESCE(p.image_url, ''),
+			p.name_bold, p.name_thin, p.producer_name, p.country, p.alcohol_pct, p.volume, p.volume_text, COALESCE(p.category_level3, ''), COALESCE(p.image_url, ''), COALESCE(p.product_launch_date, ''),
 			rt.status, rt.created_at, rt.resolved_at,
 			rp.vetoed,
 			(SELECT COUNT(*) FROM roll_turns rt2
@@ -161,7 +162,7 @@ func (db *DB) GetRollState(eventID int) (*RollState, error) {
 		WHERE rt.event_id = ? AND rt.status = 'pending'
 		LIMIT 1
 	`, eventID).Scan(&turn.ID, &turn.EventID, &turn.PoolID, &turn.UserID, &turn.Username,
-		&turn.ProductNameBold, &turn.ProductNameThin, &turn.ProducerName, &turn.Country, &turn.AlcoholPercent, &turn.Volume, &turn.VolumeText, &turn.Style, &turn.ImageURL,
+		&turn.ProductNameBold, &turn.ProductNameThin, &turn.ProducerName, &turn.Country, &turn.AlcoholPercent, &turn.Volume, &turn.VolumeText, &turn.Style, &turn.ImageURL, &turn.LaunchDate,
 		&turn.Status, &turn.CreatedAt, &resolvedAt,
 		&poolVetoed, &userVetoCount)
 	if pendingErr == nil {

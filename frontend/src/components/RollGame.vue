@@ -8,6 +8,7 @@ import {
   type RollState,
 } from '../api/client'
 import { useAuthStore } from '../stores/auth'
+import ReleaseBadge from './ReleaseBadge.vue'
 
 const props = defineProps<{
   eventId: number
@@ -213,7 +214,7 @@ onUnmounted(() => {
             class="beer-img"
           />
           <div class="beer-info">
-            <div class="beer-title">{{ state.pendingTurn.productNameBold }}</div>
+            <div class="beer-title">{{ state.pendingTurn.productNameBold }} <ReleaseBadge :date="state.pendingTurn.productLaunchDate" /></div>
             <div v-if="state.pendingTurn.productNameThin" class="beer-subtitle">
               {{ state.pendingTurn.productNameThin }}
             </div>

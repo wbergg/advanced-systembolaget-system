@@ -53,6 +53,9 @@ type ListFilter struct {
 	Countries []string
 	Packagings []string
 	Volumes   []string
+	// Release is "available" for products already on sale, "upcoming" for those
+	// not yet released, or empty for both.
+	Release string
 }
 
 func (db *DB) UpsertProducts(products []systembolaget.Product) error {
@@ -181,6 +184,14 @@ func (f ListFilter) conditions() ([]string, []any) {
 		}
 		where = append(where, "p.volume_text IN ("+strings.Join(placeholders, ",")+")")
 	}
+	// Launch dates look like 2027-01-11T00:00:00. An empty one counts as released.
+	upcoming := "substr(COALESCE(p.product_launch_date, ''), 1, 10) > date('now', 'localtime')"
+	switch f.Release {
+	case "available":
+		where = append(where, "NOT "+upcoming)
+	case "upcoming":
+		where = append(where, upcoming)
+	}
 
 	return where, args
 }
@@ -221,6 +232,8 @@ func (db *DB) ListProducts(f ListFilter) ([]ProductWithNote, int, error) {
 		sortCol = "p.category_level1"
 	case "producer":
 		sortCol = "p.producer_name"
+	case "launch":
+		sortCol = "p.product_launch_date"
 	}
 
 	sortDir := "ASC"
@@ -241,7 +254,7 @@ func (db *DB) ListProducts(f ListFilter) ([]ProductWithNote, int, error) {
 			p.producer_name, p.price, p.volume, p.volume_text, p.alcohol_pct,
 			p.country, p.category_level1, p.category_level2, p.category_level3,
 			p.assortment_text, p.taste, p.usage, p.is_organic, p.is_news, p.packaging_level1,
-			p.assortment, p.restricted_parcel_qty, p.vintage, p.image_url, n.note
+			p.assortment, COALESCE(p.product_launch_date, ''), p.restricted_parcel_qty, p.vintage, p.image_url, n.note
 		FROM products p
 		LEFT JOIN notes n ON p.product_id = n.product_id
 		%s
@@ -265,7 +278,7 @@ func (db *DB) ListProducts(f ListFilter) ([]ProductWithNote, int, error) {
 			&p.ProducerName, &p.Price, &p.Volume, &p.VolumeText, &p.AlcoholPercent,
 			&p.Country, &p.CategoryLevel1, &p.CategoryLevel2, &categoryLevel3,
 			&p.AssortmentText, &p.Taste, &p.Usage, &p.IsOrganic, &p.IsNews, &p.PackagingLevel1,
-			&p.Assortment, &p.RestrictedParcelQuantity, &p.Vintage, &p.ImageURL, &p.Note,
+			&p.Assortment, &p.ProductLaunchDate, &p.RestrictedParcelQuantity, &p.Vintage, &p.ImageURL, &p.Note,
 		)
 		p.CategoryLevel3 = categoryLevel3.String
 		if err != nil {
@@ -285,7 +298,7 @@ func (db *DB) GetProduct(id string) (*ProductWithNote, error) {
 			p.producer_name, p.price, p.volume, p.volume_text, p.alcohol_pct,
 			p.country, p.category_level1, p.category_level2, p.category_level3,
 			p.assortment_text, p.taste, p.usage, p.is_organic, p.is_news, p.packaging_level1,
-			p.assortment, p.restricted_parcel_qty, p.vintage, p.image_url, n.note
+			p.assortment, COALESCE(p.product_launch_date, ''), p.restricted_parcel_qty, p.vintage, p.image_url, n.note
 		FROM products p
 		LEFT JOIN notes n ON p.product_id = n.product_id
 		WHERE p.product_id = ?
@@ -294,7 +307,7 @@ func (db *DB) GetProduct(id string) (*ProductWithNote, error) {
 		&p.ProducerName, &p.Price, &p.Volume, &p.VolumeText, &p.AlcoholPercent,
 		&p.Country, &p.CategoryLevel1, &p.CategoryLevel2, &categoryLevel3,
 		&p.AssortmentText, &p.Taste, &p.Usage, &p.IsOrganic, &p.IsNews, &p.PackagingLevel1,
-		&p.Assortment, &p.RestrictedParcelQuantity, &p.Vintage, &p.ImageURL, &p.Note,
+		&p.Assortment, &p.ProductLaunchDate, &p.RestrictedParcelQuantity, &p.Vintage, &p.ImageURL, &p.Note,
 	)
 	if err != nil {
 		return nil, err
@@ -311,7 +324,7 @@ func (db *DB) GetProductByNumber(number string) (*ProductWithNote, error) {
 			p.producer_name, p.price, p.volume, p.volume_text, p.alcohol_pct,
 			p.country, p.category_level1, p.category_level2, p.category_level3,
 			p.assortment_text, p.taste, p.usage, p.is_organic, p.is_news, p.packaging_level1,
-			p.assortment, p.restricted_parcel_qty, p.vintage, p.image_url, n.note
+			p.assortment, COALESCE(p.product_launch_date, ''), p.restricted_parcel_qty, p.vintage, p.image_url, n.note
 		FROM products p
 		LEFT JOIN notes n ON p.product_id = n.product_id
 		WHERE p.product_number = ?
@@ -320,7 +333,7 @@ func (db *DB) GetProductByNumber(number string) (*ProductWithNote, error) {
 		&p.ProducerName, &p.Price, &p.Volume, &p.VolumeText, &p.AlcoholPercent,
 		&p.Country, &p.CategoryLevel1, &p.CategoryLevel2, &categoryLevel3,
 		&p.AssortmentText, &p.Taste, &p.Usage, &p.IsOrganic, &p.IsNews, &p.PackagingLevel1,
-		&p.Assortment, &p.RestrictedParcelQuantity, &p.Vintage, &p.ImageURL, &p.Note,
+		&p.Assortment, &p.ProductLaunchDate, &p.RestrictedParcelQuantity, &p.Vintage, &p.ImageURL, &p.Note,
 	)
 	if err != nil {
 		return nil, err

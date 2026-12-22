@@ -163,6 +163,7 @@ export interface Product {
   isNews: boolean
   packagingLevel1: string
   assortment: string
+  productLaunchDate: string
   restrictedParcelQuantity: number
   vintage: string | null
   imageUrl: string
@@ -192,6 +193,7 @@ export interface ListParams {
   country?: string[]
   packaging?: string[]
   volume?: string[]
+  release?: 'available' | 'upcoming'
 }
 
 export async function getProducts(params: ListParams): Promise<ProductsResponse> {
@@ -211,6 +213,7 @@ export async function getProducts(params: ListParams): Promise<ProductsResponse>
   if (params.country && params.country.length > 0) q.set('country', params.country.join(','))
   if (params.packaging && params.packaging.length > 0) q.set('packaging', params.packaging.join(','))
   if (params.volume && params.volume.length > 0) q.set('volume', params.volume.join(','))
+  if (params.release) q.set('release', params.release)
 
   const res = await authFetch(`/api/products?${q}`)
   if (!res.ok) throw new Error(await res.text())
@@ -552,6 +555,7 @@ export interface RollTurn {
   alcoholPercent: number
   volumeText: string
   imageUrl: string
+  productLaunchDate?: string
   status: 'pending' | 'accepted' | 'vetoed'
   canVeto: boolean
   createdAt: string
@@ -642,6 +646,7 @@ export interface SharedListItem {
   usage: string
   isOrganic: boolean
   unavailable: '' | 'discontinued' | 'local' | 'soldout'
+  productLaunchDate: string
   quantity: number
   addedBy: string
   addedAt: string
