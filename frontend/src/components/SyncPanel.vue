@@ -139,13 +139,15 @@ async function doSync() {
             showClear
           />
         </div>
-        <div class="field">
-          <label>Min price (pris-fran)</label>
-          <InputText v-model="filters['pris-fran']" placeholder="0" />
-        </div>
-        <div class="field">
-          <label>Max price (pris-till)</label>
-          <InputText v-model="filters['pris-till']" placeholder="e.g. 15" />
+        <div class="price-row">
+          <div class="field">
+            <label>Min price (pris-fran)</label>
+            <InputText v-model="filters['pris-fran']" placeholder="0" />
+          </div>
+          <div class="field">
+            <label>Max price (pris-till)</label>
+            <InputText v-model="filters['pris-till']" placeholder="e.g. 15" />
+          </div>
         </div>
         <div class="field">
           <label>Text search (q)</label>
@@ -177,6 +179,21 @@ async function doSync() {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 0.75rem;
+}
+
+/* Keeps min and max price side by side at every width. */
+.price-row {
+  grid-column: span 2;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  align-items: end; /* inputs stay level if a label wraps */
+}
+
+@media (max-width: 520px) {
+  .price-row {
+    grid-column: 1 / -1;
+  }
 }
 
 .sync-actions {
