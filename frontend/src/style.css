@@ -222,7 +222,8 @@ body.sb-public #app {
 }
 
 .filter-group .p-inputtext,
-.filter-group .p-select {
+.filter-group .p-select,
+.filter-group .p-treeselect {
   width: 100% !important;
 }
 

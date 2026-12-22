@@ -57,5 +57,20 @@ type SearchResponse struct {
 		NextPage   int `json:"nextPage"`
 		TotalPages int `json:"totalPages"`
 	} `json:"metadata"`
-	Products []RawProduct `json:"products"`
+	Products []RawProduct   `json:"products"`
+	Filters  []SearchFilter `json:"filters"`
 }
+
+// SearchFilter is a facet: the values a search can be narrowed by. Category
+// levels are nested, each level being the Child of the one above.
+type SearchFilter struct {
+	Name            string `json:"name"`
+	SearchModifiers []struct {
+		Value string `json:"value"`
+	} `json:"searchModifiers"`
+	Child *SearchFilter `json:"child"`
+}
+
+// FilterOptions lists the exact values Systembolaget accepts, keyed by the
+// flag names in ParamMappings (e.g. "forpackning" -> ["Burk", "Glasflaska"]).
+type FilterOptions map[string][]string

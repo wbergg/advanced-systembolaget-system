@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -18,8 +19,9 @@ const (
 )
 
 var (
-	appBundlePathRegex = regexp.MustCompile(`<script src="([^"]+_app-[^"]+\.js)"`)
-	apiTokenRegex      = regexp.MustCompile(`NEXT_PUBLIC_API_KEY_APIM:"([^"]+)"`)
+	// Site-relative paths only: the key never lives in third-party scripts.
+	scriptPathRegex = regexp.MustCompile(`<script[^>]*\ssrc="(/[^/"][^"]*\.js)"`)
+	apiTokenRegex   = regexp.MustCompile(`NEXT_PUBLIC_API_KEY_APIM:"([^"]+)"`)
 )
 
 func LoadConfig(path string) (Config, error) {
@@ -66,55 +68,51 @@ func SaveConfig(path string, cfg Config) error {
 	return os.WriteFile(path, append(data, '\n'), 0600)
 }
 
+// FetchAPIKey extracts the public API key that systembolaget.se inlines in its
+// frontend JavaScript. Bundle names are content hashes that change on every
+// deploy, so every script the homepage references is searched for the key.
 func FetchAPIKey() (string, error) {
+	client := &http.Client{Timeout: 20 * time.Second}
+
 	fmt.Fprintf(os.Stderr, "Fetching %s...\n", SystembolagetURL)
-	resp, err := http.Get(SystembolagetURL)
+	body, err := fetchBody(client, SystembolagetURL)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch homepage: %w", err)
 	}
+
+	scripts := scriptPathRegex.FindAllSubmatch(body, -1)
+	if len(scripts) == 0 {
+		return "", fmt.Errorf("could not find any script bundles in homepage HTML")
+	}
+
+	var lastErr error
+	for _, m := range scripts {
+		js, err := fetchBody(client, SystembolagetURL+string(m[1]))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if key := apiTokenRegex.FindSubmatch(js); key != nil {
+			return string(key[1]), nil
+		}
+	}
+
+	if lastErr != nil {
+		return "", fmt.Errorf("could not find NEXT_PUBLIC_API_KEY_APIM in %d script bundles (some failed to load: %w)", len(scripts), lastErr)
+	}
+	return "", fmt.Errorf("could not find NEXT_PUBLIC_API_KEY_APIM in %d script bundles", len(scripts))
+}
+
+func fetchBody(client *http.Client, u string) ([]byte, error) {
+	resp, err := client.Get(u)
+	if err != nil {
+		return nil, err
+	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("homepage returned status %d", resp.StatusCode)
+		return nil, fmt.Errorf("%s returned status %d", u, resp.StatusCode)
 	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("failed to read homepage: %w", err)
-	}
-
-	match := appBundlePathRegex.FindSubmatch(body)
-	if match == nil {
-		return "", fmt.Errorf("could not find _app bundle path in homepage HTML")
-	}
-
-	bundlePath := string(match[1])
-	if strings.HasPrefix(bundlePath, "/") {
-		bundlePath = SystembolagetURL + bundlePath
-	}
-
-	fmt.Fprintf(os.Stderr, "Fetching app bundle %s...\n", bundlePath)
-	resp2, err := http.Get(bundlePath)
-	if err != nil {
-		return "", fmt.Errorf("failed to fetch app bundle: %w", err)
-	}
-	defer resp2.Body.Close()
-
-	if resp2.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("app bundle returned status %d", resp2.StatusCode)
-	}
-
-	jsBody, err := io.ReadAll(resp2.Body)
-	if err != nil {
-		return "", fmt.Errorf("failed to read app bundle: %w", err)
-	}
-
-	keyMatch := apiTokenRegex.FindSubmatch(jsBody)
-	if keyMatch == nil {
-		return "", fmt.Errorf("could not find NEXT_PUBLIC_API_KEY_APIM in app bundle")
-	}
-
-	return string(keyMatch[1]), nil
+	return io.ReadAll(resp.Body)
 }
 
 // ProgressFunc is called after each page is fetched.
@@ -236,4 +234,32 @@ func FetchRaw(apiKey string, query url.Values) ([]RawProduct, SearchResponse, er
 		return nil, SearchResponse{}, fmt.Errorf("decode failed: %w", err)
 	}
 	return sr.Products, sr, nil
+}
+
+// FetchFilterOptions returns the values each filter in ParamMappings can take
+// for the given query, taken from the facets of a live search.
+func FetchFilterOptions(apiKey string, query url.Values) (FilterOptions, error) {
+	_, sr, err := FetchRaw(apiKey, query)
+	if err != nil {
+		return nil, err
+	}
+
+	facets := map[string][]string{}
+	for i := range sr.Filters {
+		for f := &sr.Filters[i]; f != nil; f = f.Child {
+			values := make([]string, 0, len(f.SearchModifiers))
+			for _, m := range f.SearchModifiers {
+				values = append(values, m.Value)
+			}
+			facets[strings.ToLower(f.Name)] = values
+		}
+	}
+
+	opts := FilterOptions{}
+	for _, m := range ParamMappings {
+		if values, ok := facets[strings.ToLower(m.APIParam)]; ok {
+			opts[m.Flag] = values
+		}
+	}
+	return opts, nil
 }

@@ -74,7 +74,7 @@ onMounted(loadComments)
       <h3>{{ product.productNameBold }} <span v-if="product.productNameThin" class="name-thin">{{ product.productNameThin }}</span></h3>
       <p><strong>Producer:</strong> {{ product.producerName }}</p>
       <p><strong>Price:</strong> {{ product.price }} kr &middot; <strong>Volume:</strong> {{ product.volumeText }} &middot; <strong>ABV:</strong> {{ product.alcoholPercentage }}%</p>
-      <p><strong>Category:</strong> {{ product.categoryLevel1 }} / {{ product.categoryLevel2 }}</p>
+      <p><strong>Category:</strong> {{ [product.categoryLevel1, product.categoryLevel2, product.categoryLevel3].filter(Boolean).join(' / ') }}</p>
       <p><strong>Country:</strong> {{ product.country }}</p>
       <p v-if="product.assortmentText"><strong>Assortment:</strong> {{ product.assortmentText }}</p>
       <p v-if="product.taste"><strong>Taste:</strong> {{ product.taste }}</p>

@@ -7,7 +7,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # Stage 2: Build Go binary
-FROM golang:1.25-alpine AS go-build
+FROM golang:1.27-alpine AS go-build
 WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
@@ -18,7 +18,7 @@ COPY --from=frontend-build /build/frontend/dist frontend/dist/
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /build/app ./cmd/api
 
 # Stage 3: Runtime
-FROM alpine:3.21
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates tzdata
 RUN addgroup -g 1000 -S appgroup && adduser -u 1000 -S appuser -G appgroup
 WORKDIR /app

@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch, onMounted } from 'vue'
+import Select from 'primevue/select'
 import InputText from 'primevue/inputtext'
 import Button from 'primevue/button'
 import ProgressBar from 'primevue/progressbar'
-import { syncProducts } from '../api/client'
+import { getSyncOptions, syncProducts } from '../api/client'
 
 const emit = defineEmits<{ synced: []; cancel: [] }>()
 
 const filters = ref<Record<string, string>>({
   kategori: '',
+  typ: '',
+  stil: '',
   forpackning: '',
   'pris-till': '',
   'pris-fran': '',
@@ -16,6 +19,69 @@ const filters = ref<Record<string, string>>({
   q: '',
   butik: '',
 })
+
+// Exact values Systembolaget accepts. Anything else (e.g. "Flaska" instead of
+// "Glasflaska") matches nothing, so offer a list rather than free text.
+const selects = [
+  { key: 'kategori', label: 'Category (kategori)', example: 'Öl, Vin, Sprit' },
+  { key: 'typ', label: 'Type (typ)', example: 'Ale, Ljus lager' },
+  { key: 'stil', label: 'Style (stil)', example: 'Internationell stil' },
+  { key: 'forpackning', label: 'Packaging (forpackning)', example: 'Burk, Glasflaska' },
+  { key: 'land', label: 'Country (land)', example: 'Sverige' },
+]
+const options = ref<Record<string, string[]>>({})
+const pendingRequests = ref(0)
+const optionsError = ref(false) // fall back to free text
+
+// Latest request per field, so a slow stale response can't overwrite a newer one.
+let requestCounter = 0
+const latestRequest: Record<string, number> = {}
+
+// Loads options narrowed by the chosen category/type, replacing only `keys`.
+async function loadOptions(keys: string[]) {
+  const request = ++requestCounter
+  for (const key of keys) latestRequest[key] = request
+  const { kategori, typ } = filters.value
+  const narrowBy: Record<string, string> = {}
+  if (kategori) narrowBy.kategori = kategori
+  if (typ) narrowBy.typ = typ
+
+  pendingRequests.value++
+  try {
+    const res = await getSyncOptions(narrowBy)
+    for (const key of keys) {
+      if (latestRequest[key] !== request) continue
+      options.value[key] = [...(res[key] ?? [])].sort((a, b) => a.localeCompare(b, 'sv'))
+    }
+  } catch (e) {
+    console.error('Failed to load sync options:', e)
+    optionsError.value = true
+  } finally {
+    pendingRequests.value--
+  }
+}
+
+// Type and style depend on the category, so they stay empty until one is picked.
+function needsCategory(key: string) {
+  return (key === 'typ' || key === 'stil') && !filters.value.kategori
+}
+
+watch(() => filters.value.kategori, () => {
+  if (optionsError.value) return
+  filters.value.typ = ''
+  filters.value.stil = ''
+  options.value.typ = []
+  options.value.stil = []
+  if (filters.value.kategori) loadOptions(['typ', 'stil'])
+})
+
+watch(() => filters.value.typ, () => {
+  if (optionsError.value || !filters.value.kategori) return
+  filters.value.stil = ''
+  loadOptions(['stil'])
+})
+
+onMounted(() => loadOptions(['kategori', 'forpackning', 'land']))
 
 const syncing = ref(false)
 const result = ref<string | null>(null)
@@ -59,13 +125,19 @@ async function doSync() {
     </div>
     <div class="sync-dialog">
       <div class="sync-grid">
-        <div class="field">
-          <label>Category (kategori)</label>
-          <InputText v-model="filters.kategori" placeholder="e.g. Öl, Vin, Sprit" />
-        </div>
-        <div class="field">
-          <label>Packaging (forpackning)</label>
-          <InputText v-model="filters.forpackning" placeholder="e.g. Burk, Flaska" />
+        <div v-for="s in selects" :key="s.key" class="field">
+          <label>{{ s.label }}</label>
+          <InputText v-if="optionsError" v-model="filters[s.key]" :placeholder="`e.g. ${s.example}`" />
+          <Select
+            v-else
+            v-model="filters[s.key]"
+            :options="options[s.key] ?? []"
+            :loading="pendingRequests > 0 && !options[s.key]?.length && !needsCategory(s.key)"
+            :disabled="needsCategory(s.key)"
+            :placeholder="needsCategory(s.key) ? 'Pick a category first' : 'All'"
+            filter
+            showClear
+          />
         </div>
         <div class="field">
           <label>Min price (pris-fran)</label>
@@ -74,10 +146,6 @@ async function doSync() {
         <div class="field">
           <label>Max price (pris-till)</label>
           <InputText v-model="filters['pris-till']" placeholder="e.g. 15" />
-        </div>
-        <div class="field">
-          <label>Country (land)</label>
-          <InputText v-model="filters.land" placeholder="e.g. Sverige" />
         </div>
         <div class="field">
           <label>Text search (q)</label>

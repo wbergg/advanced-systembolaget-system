@@ -120,6 +120,7 @@ func main() {
 			authed.GET("/products/:id/comments", getComments(database))
 			authed.POST("/products/:id/comments", addComment(database))
 			authed.POST("/sync", syncProducts(database))
+			authed.GET("/sync/options", syncOptions())
 			authed.POST("/key/refresh", refreshKey())
 			authed.GET("/key/status", keyStatus())
 
@@ -247,7 +248,6 @@ func listProducts(database *db.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		f := db.ListFilter{
 			Search:   c.Query("search"),
-			Category: c.Query("category"),
 			SortBy:   c.DefaultQuery("sortBy", "name"),
 			SortDir:  c.DefaultQuery("sortDir", "asc"),
 			Name:     c.Query("name"),
@@ -257,6 +257,8 @@ func listProducts(database *db.DB) gin.HandlerFunc {
 		if v := c.Query("country"); v != "" {
 			f.Countries = strings.Split(v, ",")
 		}
+		// Repeated rather than comma-separated: category names may contain commas.
+		f.Categories = c.QueryArray("category")
 		if v := c.Query("packaging"); v != "" {
 			f.Packagings = strings.Split(v, ",")
 		}
@@ -508,6 +510,36 @@ func syncProducts(database *db.DB) gin.HandlerFunc {
 	}
 }
 
+// syncOptions returns the values Systembolaget currently accepts for each sync
+// filter, narrowed by any filters given in the query string.
+func syncOptions() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		cfg, err := systembolaget.LoadConfig(configFile)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("no API key configured: %v", err)})
+			return
+		}
+		opts, err := systembolaget.FetchFilterOptions(cfg.APIKey, systembolaget.BuildQueryFromMap(filtersFromQuery(c)))
+		if err != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, opts)
+	}
+}
+
+// filtersFromQuery picks the sync filters (ParamMappings flags) out of the
+// request's query string.
+func filtersFromQuery(c *gin.Context) map[string]string {
+	filters := map[string]string{}
+	for _, m := range systembolaget.ParamMappings {
+		if v := c.Query(m.Flag); v != "" {
+			filters[m.Flag] = v
+		}
+	}
+	return filters
+}
+
 // debugSBProbe queries the live Systembolaget API for a single product number
 // (plus optional sync filters via query string) and reports what would happen
 // to it during a sync: whether the API returns it, and which of our
@@ -527,17 +559,12 @@ func debugSBProbe() gin.HandlerFunc {
 		}
 
 		// Build the same filters the sync UI would, from query params.
-		passthrough := map[string]string{}
-		for _, m := range systembolaget.ParamMappings {
-			if v := c.Query(m.Flag); v != "" {
-				passthrough[m.Flag] = v
-			}
-		}
+		passthrough := filtersFromQuery(c)
 		filteredQuery := systembolaget.BuildQueryFromMap(passthrough)
-		filteredQuery.Set("q", number)
+		filteredQuery.Set("textQuery", number)
 
 		numberQuery := systembolaget.BuildQueryFromMap(map[string]string{})
-		numberQuery.Set("q", number)
+		numberQuery.Set("textQuery", number)
 
 		withFilters, _, errFiltered := systembolaget.FetchRaw(cfg.APIKey, filteredQuery)
 		byNumberOnly, _, errNumber := systembolaget.FetchRaw(cfg.APIKey, numberQuery)

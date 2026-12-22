@@ -39,16 +39,8 @@ function slugify(str: string) {
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 }
 
-const categorySlugMap: Record<string, string> = {
-  'Öl': 'ol',
-  'Vin': 'vin',
-  'Sprit': 'sprit',
-  'Cider och blanddrycker': 'cider-blanddryck',
-  'Alkoholfritt': 'alkoholfritt',
-}
-
 function productUrl(item: SharedListItem) {
-  const catSlug = categorySlugMap[item.categoryLevel1] || slugify(item.categoryLevel1)
+  const catSlug = slugify(item.categoryLevel1)
   const nameSlug = slugify(item.productNameBold)
   return `https://www.systembolaget.se/produkt/${catSlug}/${nameSlug}-${item.productNumber}/`
 }

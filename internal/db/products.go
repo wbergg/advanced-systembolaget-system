@@ -29,9 +29,17 @@ type ProductWithNote struct {
 	Note *string `json:"note"`
 }
 
+// CategoryPathSep joins category levels into a path, e.g.
+// "Öl>Ljus lager>Internationell stil". Level names contain "/", "&" and ","
+// so none of those can be used.
+const CategoryPathSep = ">"
+
 type ListFilter struct {
 	Search    string
-	Category  string
+	// Categories holds category paths; a product matches if it is under any of
+	// them. "Öl" matches all beer, "Öl>Ale" only ales. An empty segment matches
+	// anything at that level.
+	Categories []string
 	MinPrice  *float64
 	MaxPrice  *float64
 	MinAbv    *float64
@@ -86,6 +94,29 @@ func (db *DB) UpsertProducts(products []systembolaget.Product) error {
 	return tx.Commit()
 }
 
+// categoryCondition builds the WHERE clause matching any of the category paths.
+func categoryCondition(paths []string) (string, []any) {
+	cols := []string{"p.category_level1", "p.category_level2", "p.category_level3"}
+	var anyOf []string
+	var args []any
+	for _, path := range paths {
+		var allOf []string
+		for i, level := range strings.SplitN(path, CategoryPathSep, len(cols)) {
+			if level != "" {
+				allOf = append(allOf, cols[i]+" = ?")
+				args = append(args, level)
+			}
+		}
+		if len(allOf) > 0 {
+			anyOf = append(anyOf, "("+strings.Join(allOf, " AND ")+")")
+		}
+	}
+	if len(anyOf) == 0 {
+		return "", nil
+	}
+	return "(" + strings.Join(anyOf, " OR ") + ")", args
+}
+
 func (db *DB) ListProducts(f ListFilter) ([]ProductWithNote, int, error) {
 	if f.Page < 1 {
 		f.Page = 1
@@ -104,9 +135,9 @@ func (db *DB) ListProducts(f ListFilter) ([]ProductWithNote, int, error) {
 		raw := "%" + f.Search + "%"
 		args = append(args, s, s, s, s, raw, raw)
 	}
-	if f.Category != "" {
-		where = append(where, "p.category_level1 = ?")
-		args = append(args, f.Category)
+	if cond, condArgs := categoryCondition(f.Categories); cond != "" {
+		where = append(where, cond)
+		args = append(args, condArgs...)
 	}
 	if f.MinPrice != nil {
 		where = append(where, "p.price >= ?")
@@ -193,6 +224,13 @@ func (db *DB) ListProducts(f ListFilter) ([]ProductWithNote, int, error) {
 		sortDir = "DESC"
 	}
 
+	orderBy := sortCol + " " + sortDir
+	if f.SortBy == "category" {
+		orderBy += ", p.category_level2 " + sortDir + ", p.category_level3 " + sortDir
+	}
+	// Tie-breakers keep paging stable when many products share the sort value.
+	orderBy += ", p.name_bold, p.product_id"
+
 	offset := (f.Page - 1) * f.PageSize
 	query := fmt.Sprintf(`
 		SELECT p.product_id, p.product_number, p.name_bold, p.name_thin,
@@ -203,9 +241,9 @@ func (db *DB) ListProducts(f ListFilter) ([]ProductWithNote, int, error) {
 		FROM products p
 		LEFT JOIN notes n ON p.product_id = n.product_id
 		%s
-		ORDER BY %s %s
+		ORDER BY %s
 		LIMIT ? OFFSET ?
-	`, whereClause, sortCol, sortDir)
+	`, whereClause, orderBy)
 
 	queryArgs := append(args, f.PageSize, offset)
 	rows, err := db.conn.Query(query, queryArgs...)
@@ -292,20 +330,22 @@ func (db *DB) DistinctValues(column string) ([]string, error) {
 		"country":   "country",
 		"packaging": "packaging_level1",
 		"volume":    "volume_text",
+		// Full category path, see CategoryPathSep. NULL (skipped) without a level 1.
+		"category": fmt.Sprintf("NULLIF(category_level1, '') || '%[1]s' || COALESCE(category_level2, '') || '%[1]s' || COALESCE(category_level3, '')", CategoryPathSep),
 	}
 	col, ok := allowed[column]
 	if !ok {
 		return nil, fmt.Errorf("invalid column: %s", column)
 	}
 	rows, err := db.conn.Query(
-		fmt.Sprintf("SELECT DISTINCT %s FROM products WHERE %s != '' ORDER BY %s", col, col, col),
+		fmt.Sprintf("SELECT DISTINCT %[1]s AS v FROM products WHERE %[1]s != '' ORDER BY v", col),
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var vals []string
+	vals := []string{} // non-nil so an empty database encodes as [] and not null
 	for rows.Next() {
 		var v string
 		if err := rows.Scan(&v); err != nil {

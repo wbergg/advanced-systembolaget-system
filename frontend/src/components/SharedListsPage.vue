@@ -184,8 +184,13 @@ type SortField =
 const sortField = ref<SortField>('productNameBold')
 const sortDir = ref<'asc' | 'desc'>('asc')
 
+function categoryText(item: any): string {
+  return [item.categoryLevel1, item.categoryLevel2].filter(Boolean).join(' / ')
+}
+
 function sortValue(item: any, field: SortField): string | number {
   if (field === 'subtotal') return (item.price || 0) * (item.quantity || 0)
+  if (field === 'categoryLevel1') return categoryText(item)
   const v = item[field]
   return v ?? ''
 }
@@ -487,7 +492,7 @@ onMounted(loadLists)
               <strong>{{ item.productNameBold }}</strong><span v-if="item.productNameThin" class="text-muted">&nbsp;{{ item.productNameThin }}</span>
               <br><span class="text-small text-muted">{{ item.producerName }}</span>
             </td>
-            <td class="text-muted">{{ item.categoryLevel1 }}</td>
+            <td class="text-muted">{{ categoryText(item) }}</td>
             <td>{{ item.alcoholPercentage }}%</td>
             <td>{{ item.volumeText }}</td>
             <td>{{ item.price }} kr</td>

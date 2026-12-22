@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
 import InputText from 'primevue/inputtext'
-import Select from 'primevue/select'
+import TreeSelect from 'primevue/treeselect'
 import MultiSelect from 'primevue/multiselect'
 import ProductDetail from './ProductDetail.vue'
 import Button from 'primevue/button'
 import { getProducts, getDistinctValues, addToSharedList, deleteProduct, type Product, type ListParams } from '../api/client'
 import { useAuthStore } from '../stores/auth'
+import { buildCategoryTree, categoryLabel, deselectPath, pathsToKeys, selectPath } from '../utils/categoryTree'
 
 const authStore = useAuthStore()
 const props = defineProps<{ activeSharedListId?: number }>()
@@ -20,7 +21,7 @@ const loading = ref(false)
 const expandedRows = ref<Record<string, boolean>>({})
 
 const search = ref('')
-const category = ref('')
+const categoryFilter = ref<string[]>([])
 const minPrice = ref<number | undefined>()
 const maxPrice = ref<number | undefined>()
 const sortField = ref('name')
@@ -36,29 +37,53 @@ const volumeFilter = ref<string[]>([])
 const minAbv = ref<number | undefined>()
 const maxAbv = ref<number | undefined>()
 
+const categoryPaths = ref<string[]>([])
 const countryOptions = ref<string[]>([])
 const packagingOptions = ref<string[]>([])
 const volumeOptions = ref<string[]>([])
 
 async function loadFilterOptions() {
-  const [countries, pkgs, volumes] = await Promise.all([
+  const [categories, countries, pkgs, volumes] = await Promise.all([
+    getDistinctValues('category'),
     getDistinctValues('country'),
     getDistinctValues('packaging'),
     getDistinctValues('volume'),
   ])
+  categoryPaths.value = categories
   countryOptions.value = countries
   packagingOptions.value = pkgs
   volumeOptions.value = volumes
 }
 
-const categories = [
-  { label: 'All', value: '' },
-  { label: 'Öl', value: 'Öl' },
-  { label: 'Vin', value: 'Vin' },
-  { label: 'Sprit', value: 'Sprit' },
-  { label: 'Cider & blanddryck', value: 'Cider och blanddrycker' },
-  { label: 'Alkoholfritt', value: 'Alkoholfritt' },
-]
+const categoryTree = computed(() => buildCategoryTree(categoryPaths.value))
+const categoryKeys = computed(() =>
+  categoryFilter.value.length > 0 ? pathsToKeys(categoryTree.value, categoryFilter.value) : null)
+const categoryText = computed(() => {
+  const n = categoryFilter.value.length
+  if (n === 0) return 'All'
+  return n > 2 ? `${n} selected` : categoryFilter.value.map(categoryLabel).join(', ')
+})
+
+// Show types right away; while searching, open every branch so hits are visible.
+const expandedCategories = ref<Record<string, boolean>>({})
+
+function expandCategories(all: boolean) {
+  const expanded: Record<string, boolean> = {}
+  for (const root of categoryTree.value) {
+    expanded[root.key] = true
+    if (all) root.children!.forEach(type => { expanded[type.key] = true })
+  }
+  expandedCategories.value = expanded
+}
+watch(categoryTree, () => expandCategories(false))
+
+function onCategorySelect(node: { key: string }) {
+  categoryFilter.value = selectPath(categoryFilter.value, node.key)
+}
+
+function onCategoryUnselect(node: { key: string }) {
+  categoryFilter.value = deselectPath(categoryTree.value, categoryFilter.value, node.key)
+}
 
 // Maps column field names to backend sort keys
 const colSortMap: Record<string, string> = {
@@ -98,7 +123,7 @@ async function loadData() {
   try {
     const params: ListParams = {
       search: search.value || undefined,
-      category: category.value || undefined,
+      category: categoryFilter.value,
       minPrice: minPrice.value,
       maxPrice: maxPrice.value,
       minAbv: minAbv.value,
@@ -138,7 +163,7 @@ watch([search, nameFilter, producerFilter], () => {
   }, 300)
 })
 
-watch([category, minPrice, maxPrice, minAbv, maxAbv, countryFilter, packagingFilter, volumeFilter], () => {
+watch([categoryFilter, minPrice, maxPrice, minAbv, maxAbv, countryFilter, packagingFilter, volumeFilter], () => {
   page.value = 1
   loadData()
 })
@@ -177,7 +202,7 @@ async function doDeleteProduct(productId: string) {
 
 function resetFilters() {
   search.value = ''
-  category.value = ''
+  categoryFilter.value = []
   minPrice.value = undefined
   maxPrice.value = undefined
   minAbv.value = undefined
@@ -223,7 +248,24 @@ onMounted(() => {
       </div>
       <div class="filter-group">
         <label>Category:</label>
-        <Select v-model="category" :options="categories" optionLabel="label" optionValue="value" />
+        <TreeSelect
+          :modelValue="categoryKeys"
+          @update:modelValue="keys => { if (!keys) categoryFilter = [] }"
+          @node-select="onCategorySelect"
+          @node-unselect="onCategoryUnselect"
+          :options="categoryTree"
+          selectionMode="checkbox"
+          filter
+          filterPlaceholder="e.g. Ale"
+          v-model:expandedKeys="expandedCategories"
+          @filter="e => expandCategories(!!e.value.trim())"
+          @hide="expandCategories(false)"
+          placeholder="All"
+          showClear
+          emptyMessage="No categories, sync some products first"
+        >
+          <template #value><span :title="categoryText">{{ categoryText }}</span></template>
+        </TreeSelect>
       </div>
       <div class="filter-group">
         <label>Country:</label>
@@ -331,11 +373,17 @@ onMounted(() => {
         </template>
         <template #body="{ data }">{{ data.volumeText }}</template>
       </Column>
-      <Column field="categoryLevel1" style="width: 120px">
+      <Column field="categoryLevel1" style="width: 190px">
         <template #header>
           <span class="sort-header" :class="{ active: isSorted('categoryLevel1') }" @click="toggleSort('categoryLevel1')">
             Category <i :class="sortIcon('categoryLevel1')"></i>
           </span>
+        </template>
+        <template #body="{ data }">
+          {{ data.categoryLevel1 }}
+          <div v-if="data.categoryLevel2" class="subcategory">
+            {{ [data.categoryLevel2, data.categoryLevel3].filter(Boolean).join(' / ') }}
+          </div>
         </template>
       </Column>
       <Column field="country" style="width: 140px">
@@ -405,6 +453,11 @@ onMounted(() => {
 
 .sort-header.active i {
   color: var(--accent);
+}
+
+.subcategory {
+  font-size: 0.75rem;
+  color: var(--text-muted);
 }
 
 .results-count {

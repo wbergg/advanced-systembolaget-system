@@ -155,6 +155,7 @@ export interface Product {
   country: string
   categoryLevel1: string
   categoryLevel2: string
+  categoryLevel3: string
   assortmentText: string
   taste: string
   usage: string
@@ -177,7 +178,7 @@ export interface ProductsResponse {
 
 export interface ListParams {
   search?: string
-  category?: string
+  category?: string[]
   minPrice?: number
   maxPrice?: number
   minAbv?: number
@@ -196,7 +197,7 @@ export interface ListParams {
 export async function getProducts(params: ListParams): Promise<ProductsResponse> {
   const q = new URLSearchParams()
   if (params.search) q.set('search', params.search)
-  if (params.category) q.set('category', params.category)
+  for (const path of params.category ?? []) q.append('category', path)
   if (params.minPrice != null) q.set('minPrice', String(params.minPrice))
   if (params.maxPrice != null) q.set('maxPrice', String(params.maxPrice))
   if (params.minAbv != null) q.set('minAbv', String(params.minAbv))
@@ -230,6 +231,13 @@ export async function getProduct(id: string): Promise<Product> {
 
 export async function getProductByNumber(number: string): Promise<Product> {
   const res = await authFetch(`/api/products/by-number/${number}`)
+  if (!res.ok) throw new Error(await res.text())
+  return res.json()
+}
+
+/** Values Systembolaget accepts per sync filter, narrowed by the given filters. */
+export async function getSyncOptions(filters: Record<string, string> = {}): Promise<Record<string, string[]>> {
+  const res = await authFetch(`/api/sync/options?${new URLSearchParams(filters)}`)
   if (!res.ok) throw new Error(await res.text())
   return res.json()
 }

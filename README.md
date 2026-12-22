@@ -71,7 +71,7 @@ The frontend is embedded into the Go binary via `go:embed` and served as a singl
 
 ### Product search & sync
 
-Search and filter the full Systembolaget catalog. Sync products from Systembolaget's API directly from the web UI (with real-time progress via SSE). Filters include category, price range, ABV%, country, packaging, producer, vintage, and free text.
+Search and filter the full Systembolaget catalog. Sync products from Systembolaget's API directly from the web UI (with real-time progress via SSE). Filters include category at every level (e.g. Öl, Öl / Ale, Öl / Ljus lager / Internationell stil), price range, ABV%, country, packaging, producer, vintage, and free text.
 
 ### Shared lists
 
@@ -119,7 +119,7 @@ All endpoints are under `/api/`. Authentication uses JWT tokens (24h expiry).
 | Auth | `POST /login`, `GET /me`, `PUT /me/password` |
 | Products | `GET /products`, `GET /products/:id`, `GET /products/distinct/:column`, `PATCH /products/:id/notes` |
 | Comments | `GET /products/:id/comments`, `POST /products/:id/comments` |
-| Sync | `POST /sync` (SSE), `POST /key/refresh`, `GET /key/status` |
+| Sync | `POST /sync` (SSE), `GET /sync/options`, `POST /key/refresh`, `GET /key/status` |
 | Events | CRUD on `/events`, attendees, beers, scores, list import, locking, `POST /events/:id/archive`, `POST /events/:id/unarchive` |
 | Roll game | `/events/:id/roll` (state, roll, accept, veto, reset, undo veto/consumed), `/events/:id/public` (publish), `/events/:id/visibility` (hide), `/public/roll` (public access) |
 | Shared lists | CRUD on `/shared-lists`, items, locking, sharing, public view at `/public/shared-list/:uuid` |
@@ -136,11 +136,14 @@ The standalone CLI (`cmd/cli`) fetches products directly from Systembolaget's AP
 # Beers in cans under 15 SEK
 ./systemet-poll-cli -kategori Öl -forpackning Burk -pris-till 15
 
+# Filter on type and style
+./systemet-poll-cli -kategori Öl -typ "Ljus lager" -stil "Internationell stil"
+
 # Free text search, save to file
 ./systemet-poll-cli -q "imperial stout" -o stouts.jsonl
 ```
 
-All filter flags use Swedish names matching systembolaget.se URL parameters (`-pris-fran`, `-pris-till`, `-alkoholhalt-fran`, `-kategori`, `-typ`, `-land`, `-forpackning`, `-volym-fran`, `-sortera-pa`, `-q`, etc.).
+All filter flags use Swedish names matching systembolaget.se URL parameters (`-pris-fran`, `-pris-till`, `-alkoholhalt-fran`, `-kategori`, `-typ`, `-stil`, `-land`, `-forpackning`, `-volym-fran`, `-sortera-pa`, `-q`, etc.).
 
 ### Adding new CLI filters
 
