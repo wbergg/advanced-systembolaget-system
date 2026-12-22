@@ -17,7 +17,8 @@ import (
 )
 
 const (
-	APIBaseURL       = "https://api-extern.systembolaget.se/sb-api-ecommerce/v1/productsearch/search"
+	apiRoot          = "https://api-extern.systembolaget.se/sb-api-ecommerce/v1"
+	APIBaseURL       = apiRoot + "/productsearch/search"
 	SystembolagetURL = "https://www.systembolaget.se"
 )
 
@@ -146,20 +147,19 @@ func inParallel(n int, fn func(i int)) {
 }
 
 // FetchAll returns the products matching the query, minus those that can't be
-// bought normally (out of stock, regional, ...), and the IDs of every product
-// on sale that the search returned, including the ones left out.
-func FetchAll(apiKey string, query url.Values, progress ProgressFunc) ([]Product, map[string]bool, error) {
+// bought normally (out of stock, regional, discontinued online, ...), and the
+// IDs of all products that passed those checks. The latter can be more, as
+// products differing only in ID are merged in the former.
+//
+// check reports on the availability lookups that follow the search itself.
+func FetchAll(apiKey string, query url.Values, progress ProgressFunc, check func(done, total int)) ([]Product, map[string]bool, error) {
 	raw, err := fetchAllRaw(apiKey, query, progress)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	var all []Product
-	onSale := make(map[string]bool, len(raw))
+	var candidates []Product
 	for _, rp := range raw {
-		if !rp.IsDiscontinued {
-			onSale[rp.ProductID] = true
-		}
 		if rp.IsRegionalRestricted || rp.IsDiscontinued || rp.IsCompletelyOutOfStock || rp.IsTemporaryOutOfStock || rp.RestrictedParcelQuantity > 0 {
 			continue
 		}
@@ -168,7 +168,14 @@ func FetchAll(apiKey string, query url.Values, progress ProgressFunc) ([]Product
 			img := rp.Images[0]
 			p.ImageURL = img.ImageURL + "_400." + img.FileType
 		}
-		all = append(all, p)
+		candidates = append(candidates, p)
+	}
+
+	// Before merging below, or a discontinued product could replace a live one.
+	all := dropDiscontinued(apiKey, candidates, check)
+	onSale := make(map[string]bool, len(all))
+	for _, p := range all {
+		onSale[p.ProductID] = true
 	}
 
 	// Deduplicate by name + volume so different package sizes of the same beer
@@ -192,6 +199,65 @@ func FetchAll(apiKey string, query url.Values, progress ProgressFunc) ([]Product
 	}
 
 	return deduped, onSale, nil
+}
+
+// dropDiscontinued removes products that are discontinued online. Those whose
+// status can't be fetched are kept.
+func dropDiscontinued(apiKey string, products []Product, progress func(done, total int)) []Product {
+	var (
+		mu      sync.Mutex
+		done    int
+		failed  int
+		lastErr error
+		drop    = make([]bool, len(products))
+	)
+	inParallel(len(products), func(i int) {
+		discontinued, err := IsDiscontinuedOnline(apiKey, products[i].ProductID)
+
+		mu.Lock()
+		defer mu.Unlock()
+		drop[i] = discontinued
+		if err != nil {
+			failed++
+			lastErr = err
+		}
+		done++
+		if progress != nil {
+			progress(done, len(products))
+		}
+	})
+	if failed > 0 {
+		fmt.Fprintf(os.Stderr, "availability check failed for %d of %d products, keeping them: %v\n", failed, len(products), lastErr)
+	}
+
+	var kept []Product
+	for i, p := range products {
+		if !drop[i] {
+			kept = append(kept, p)
+		}
+	}
+	return kept
+}
+
+// IsDiscontinuedOnline reports whether the product page says "Varan har utgått
+// online". The search doesn't tell: it returns such products as normal ones,
+// with isDiscontinued and the stock flags all false.
+func IsDiscontinuedOnline(apiKey, productID string) (bool, error) {
+	var res struct {
+		AvailabilityState struct {
+			State string `json:"state"`
+		} `json:"availabilityState"`
+	}
+	if err := getJSON(apiKey, apiRoot+"/stockbalance/onlineavailability/product/"+url.PathEscape(productID), &res); err != nil {
+		return false, err
+	}
+	switch res.AvailabilityState.State {
+	case "OutOfStock": // for good, as opposed to TemporaryOutOfStock
+		return true, nil
+	case "":
+		return false, errors.New("no availability state in response")
+	}
+	return false, nil
 }
 
 // fetchAllRaw pages through every result of a query.
@@ -318,9 +384,9 @@ type ProductRef struct {
 }
 
 // FindDiscontinued looks each product up by number and splits them into those
-// Systembolaget no longer sells and those it does. Its search simply leaves out
-// discontinued products, so "not found" is the only signal there is. Products
-// whose lookup fails end up in neither list.
+// Systembolaget no longer sells and those it does. A product is gone if the
+// search leaves it out or it is discontinued online. Products whose lookup
+// fails end up in neither list.
 //
 // known are products certain to be on sale. If the lookup can't find them, it
 // isn't working and nothing it says can be trusted, so an error is returned.
@@ -369,7 +435,8 @@ func isSold(apiKey string, ref ProductRef) (bool, error) {
 	for _, p := range products {
 		// Compare IDs: numbers of discontinued products are reused for new ones.
 		if p.ProductID == ref.ID && !p.IsDiscontinued {
-			return true, nil
+			discontinued, err := IsDiscontinuedOnline(apiKey, ref.ID)
+			return !discontinued, err
 		}
 	}
 	return false, nil
@@ -379,11 +446,18 @@ func isSold(apiKey string, ref ProductRef) (bool, error) {
 // the raw RawProduct entries plus the response metadata. No client-side
 // filtering or dedup is applied. Intended for debugging sync misses.
 func FetchRaw(apiKey string, query url.Values) ([]RawProduct, SearchResponse, error) {
-	u := APIBaseURL + "?" + query.Encode()
+	var sr SearchResponse
+	if err := getJSON(apiKey, APIBaseURL+"?"+query.Encode(), &sr); err != nil {
+		return nil, SearchResponse{}, err
+	}
+	return sr.Products, sr, nil
+}
 
+// getJSON fetches a Systembolaget API URL and decodes the response into out.
+func getJSON(apiKey, u string, out any) error {
 	req, err := http.NewRequest("GET", u, nil)
 	if err != nil {
-		return nil, SearchResponse{}, err
+		return err
 	}
 	req.Header.Set("Ocp-Apim-Subscription-Key", apiKey)
 	req.Header.Set("Origin", SystembolagetURL)
@@ -391,22 +465,20 @@ func FetchRaw(apiKey string, query url.Values) ([]RawProduct, SearchResponse, er
 
 	resp, err := apiClient.Do(req)
 	if err != nil {
-		return nil, SearchResponse{}, err
+		return err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, SearchResponse{}, fmt.Errorf("API key invalid or expired")
+		return fmt.Errorf("API key invalid or expired")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, SearchResponse{}, fmt.Errorf("API returned status %d", resp.StatusCode)
+		return fmt.Errorf("API returned status %d", resp.StatusCode)
 	}
-
-	var sr SearchResponse
-	if err := json.NewDecoder(resp.Body).Decode(&sr); err != nil {
-		return nil, SearchResponse{}, fmt.Errorf("decode failed: %w", err)
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("decode failed: %w", err)
 	}
-	return sr.Products, sr, nil
+	return nil
 }
 
 // FetchFilterOptions returns the values each filter in ParamMappings can take

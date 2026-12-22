@@ -485,6 +485,10 @@ func syncProducts(database *db.DB) gin.HandlerFunc {
 		c.Header("Connection", "keep-alive")
 
 		query := systembolaget.BuildQueryFromMap(body.Filters)
+		reportCheck := func(done, total int) {
+			c.SSEvent("check", gin.H{"done": done, "total": total})
+			c.Writer.Flush()
+		}
 		products, onSale, err := systembolaget.FetchAll(cfg.APIKey, query, func(page, totalPages, totalProducts int) {
 			c.SSEvent("progress", gin.H{
 				"page":       page,
@@ -492,7 +496,7 @@ func syncProducts(database *db.DB) gin.HandlerFunc {
 				"products":   totalProducts,
 			})
 			c.Writer.Flush()
-		})
+		}, reportCheck)
 		if err != nil {
 			c.SSEvent("error", gin.H{"error": err.Error()})
 			c.Writer.Flush()
@@ -506,10 +510,7 @@ func syncProducts(database *db.DB) gin.HandlerFunc {
 		}
 
 		result := gin.H{"synced": len(products)}
-		removed, kept, err := removeDiscontinued(database, cfg.APIKey, body.Filters, onSale, func(done, total int) {
-			c.SSEvent("check", gin.H{"done": done, "total": total})
-			c.Writer.Flush()
-		})
+		removed, kept, err := removeDiscontinued(database, cfg.APIKey, body.Filters, onSale, reportCheck)
 		if err != nil {
 			// The sync itself worked, so report this without failing it.
 			result["checkSkipped"] = err.Error()
@@ -653,6 +654,10 @@ func debugSBProbe() gin.HandlerFunc {
 			}
 			if rp.IsDiscontinued {
 				reasons = append(reasons, "isDiscontinued")
+			}
+			// As in a sync, a failed lookup is no reason to reject.
+			if gone, err := systembolaget.IsDiscontinuedOnline(cfg.APIKey, rp.ProductID); err == nil && gone {
+				reasons = append(reasons, "discontinuedOnline")
 			}
 			if rp.IsCompletelyOutOfStock {
 				reasons = append(reasons, "isCompletelyOutOfStock")
