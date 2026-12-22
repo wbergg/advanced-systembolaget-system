@@ -147,7 +147,7 @@ func inParallel(n int, fn func(i int)) {
 }
 
 // FetchAll returns the products matching the query, minus those that can't be
-// bought normally (out of stock, regional, discontinued online, ...), and the
+// bought normally (out of stock, regional, discontinued, ...), and the
 // IDs of all products that passed those checks. The latter can be more, as
 // products differing only in ID are merged in the former.
 //
@@ -171,8 +171,8 @@ func FetchAll(apiKey string, query url.Values, progress ProgressFunc, check func
 		candidates = append(candidates, p)
 	}
 
-	// Before merging below, or a discontinued product could replace a live one.
-	all := dropDiscontinued(apiKey, candidates, check)
+	// Before merging below, or an unavailable product could replace a live one.
+	all := dropUnavailable(apiKey, candidates, check)
 	onSale := make(map[string]bool, len(all))
 	for _, p := range all {
 		onSale[p.ProductID] = true
@@ -201,9 +201,9 @@ func FetchAll(apiKey string, query url.Values, progress ProgressFunc, check func
 	return deduped, onSale, nil
 }
 
-// dropDiscontinued removes products that are discontinued online. Those whose
-// status can't be fetched are kept.
-func dropDiscontinued(apiKey string, products []Product, progress func(done, total int)) []Product {
+// dropUnavailable removes products that can't be bought. Those whose status
+// can't be fetched are kept.
+func dropUnavailable(apiKey string, products []Product, progress func(done, total int)) []Product {
 	var (
 		mu      sync.Mutex
 		done    int
@@ -212,11 +212,11 @@ func dropDiscontinued(apiKey string, products []Product, progress func(done, tot
 		drop    = make([]bool, len(products))
 	)
 	inParallel(len(products), func(i int) {
-		discontinued, err := IsDiscontinuedOnline(apiKey, products[i].ProductID)
+		status, err := FetchStatus(apiKey, ProductRef{products[i].ProductID, products[i].ProductNumber})
 
 		mu.Lock()
 		defer mu.Unlock()
-		drop[i] = discontinued
+		drop[i] = err == nil && status != OnSale
 		if err != nil {
 			failed++
 			lastErr = err
@@ -239,25 +239,41 @@ func dropDiscontinued(apiKey string, products []Product, progress func(done, tot
 	return kept
 }
 
-// IsDiscontinuedOnline reports whether the product page says "Varan har utgått
-// online". The search doesn't tell: it returns such products as normal ones,
-// with isDiscontinued and the stock flags all false.
-func IsDiscontinuedOnline(apiKey, productID string) (bool, error) {
-	var res struct {
+// FetchStatus reports whether a product can be bought. The search doesn't tell:
+// it returns discontinued and sold out products as normal ones, with
+// isDiscontinued and the stock flags all false.
+func FetchStatus(apiKey string, ref ProductRef) (Status, error) {
+	var online struct {
 		AvailabilityState struct {
 			State string `json:"state"`
 		} `json:"availabilityState"`
 	}
-	if err := getJSON(apiKey, apiRoot+"/stockbalance/onlineavailability/product/"+url.PathEscape(productID), &res); err != nil {
-		return false, err
+	if err := getJSON(apiKey, apiRoot+"/stockbalance/onlineavailability/product/"+url.PathEscape(ref.ID), &online); err != nil {
+		return "", err
 	}
-	switch res.AvailabilityState.State {
-	case "OutOfStock": // for good, as opposed to TemporaryOutOfStock
-		return true, nil
+	switch online.AvailabilityState.State {
 	case "":
-		return false, errors.New("no availability state in response")
+		return "", errors.New("no availability state in response")
+	case "OutOfStock": // "Varan har utgått online"
+		return Discontinued, nil
+	case "StoreOnlyProduct": // "Lokal vara, säljs bara i butiker nära producenten"
+		return LocalOnly, nil
+	case "TemporaryOutOfStock": // "Tillfälligt slut online", but stores may have it
+		var product struct {
+			ProductID string `json:"productId"`
+			Stores    *int   `json:"availableNumberOfStores"`
+		}
+		if err := getJSON(apiKey, apiRoot+"/product/productNumber/"+url.PathEscape(ref.Number), &product); err != nil {
+			return "", err
+		}
+		if product.ProductID != ref.ID || product.Stores == nil {
+			return "", errors.New("number of stores unknown")
+		}
+		if *product.Stores == 0 {
+			return SoldOut, nil
+		}
 	}
-	return false, nil
+	return OnSale, nil
 }
 
 // fetchAllRaw pages through every result of a query.
@@ -383,63 +399,67 @@ type ProductRef struct {
 	Number string
 }
 
-// FindDiscontinued looks each product up by number and splits them into those
-// Systembolaget no longer sells and those it does. A product is gone if the
-// search leaves it out or it is discontinued online. Products whose lookup
-// fails end up in neither list.
+// Status is whether a stored product can still be bought.
+type Status string
+
+const (
+	OnSale       Status = ""
+	Discontinued Status = "discontinued" // no longer sold, or discontinued online
+	LocalOnly    Status = "local"        // only sold in stores near the producer
+	SoldOut      Status = "soldout"      // out of stock online and not in any store
+)
+
+// LookupStatuses looks each product up by number and groups them by status.
+// Products whose lookup fails are left out.
 //
-// known are products certain to be on sale. If the lookup can't find them, it
+// known are products certain to be on sale. If the lookup says otherwise, it
 // isn't working and nothing it says can be trusted, so an error is returned.
-func FindDiscontinued(apiKey string, products, known []ProductRef, progress func(done, total int)) (gone, sold []ProductRef, err error) {
+func LookupStatuses(apiKey string, products, known []ProductRef, progress func(done, total int)) (map[Status][]ProductRef, error) {
 	if len(known) == 0 {
-		return nil, nil, errors.New("no known product to verify the lookup with")
+		return nil, errors.New("no known product to verify the lookup with")
 	}
 	for _, p := range known {
-		ok, err := isSold(apiKey, p)
+		status, err := lookupStatus(apiKey, p)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		if !ok {
-			return nil, nil, fmt.Errorf("lookup did not find product %s, which is on sale", p.Number)
+		if status != OnSale {
+			return nil, fmt.Errorf("lookup did not find product %s, which is on sale", p.Number)
 		}
 	}
 
 	var mu sync.Mutex
 	done := 0
+	byStatus := map[Status][]ProductRef{}
 	inParallel(len(products), func(i int) {
-		ok, err := isSold(apiKey, products[i])
+		status, err := lookupStatus(apiKey, products[i])
 
 		mu.Lock()
 		defer mu.Unlock()
 		done++
-		switch {
-		case err != nil: // unknown, leave it alone
-		case ok:
-			sold = append(sold, products[i])
-		default:
-			gone = append(gone, products[i])
+		if err == nil {
+			byStatus[status] = append(byStatus[status], products[i])
 		}
 		if progress != nil {
 			progress(done, len(products))
 		}
 	})
-	return gone, sold, nil
+	return byStatus, nil
 }
 
-func isSold(apiKey string, ref ProductRef) (bool, error) {
+func lookupStatus(apiKey string, ref ProductRef) (Status, error) {
 	q := url.Values{"size": {"30"}, "textQuery": {ref.Number}}
 	products, _, err := FetchRaw(apiKey, q)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	for _, p := range products {
 		// Compare IDs: numbers of discontinued products are reused for new ones.
 		if p.ProductID == ref.ID && !p.IsDiscontinued {
-			discontinued, err := IsDiscontinuedOnline(apiKey, ref.ID)
-			return !discontinued, err
+			return FetchStatus(apiKey, ref)
 		}
 	}
-	return false, nil
+	return Discontinued, nil // the search leaves out discontinued products
 }
 
 // FetchRaw hits the Systembolaget API once with the given query and returns

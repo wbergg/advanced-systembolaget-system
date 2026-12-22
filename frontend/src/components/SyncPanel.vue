@@ -91,9 +91,9 @@ const progressText = ref('')
 
 function resultText(res: SyncResult) {
   const parts = [`Synced ${res.synced} products`]
-  if (res.removed) parts.push(`removed ${res.removed} discontinued`)
-  if (res.discontinued) parts.push(`kept ${res.discontinued} discontinued that are in lists, games or have comments`)
-  if (res.checkSkipped) parts.push(`did not check for discontinued products: ${res.checkSkipped}`)
+  if (res.removed) parts.push(`removed ${res.removed} no longer available`)
+  if (res.kept) parts.push(`kept ${res.kept} more that are in lists, games or have comments`)
+  if (res.checkSkipped) parts.push(`did not check for unavailable products: ${res.checkSkipped}`)
   return parts.join(', ')
 }
 
@@ -115,7 +115,7 @@ async function doSync() {
       progressText.value = `Page ${p.page}/${p.totalPages} (${p.products} products)`
     }, (p) => {
       progress.value = Math.round((p.done / p.total) * 100)
-      progressText.value = `Checking for discontinued products ${p.done}/${p.total}`
+      progressText.value = `Checking availability ${p.done}/${p.total}`
     })
     result.value = resultText(res)
     progress.value = 100

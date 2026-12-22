@@ -194,7 +194,7 @@ func (db *DB) ListProducts(f ListFilter) ([]ProductWithNote, int, error) {
 	}
 
 	where, args := f.conditions()
-	where = append(where, "p.discontinued = 0")
+	where = append(where, "p.unavailable = ''")
 	whereClause := "WHERE " + strings.Join(where, " AND ")
 
 	// Count total
@@ -342,7 +342,7 @@ func (db *DB) DistinctValues(column string) ([]string, error) {
 		return nil, fmt.Errorf("invalid column: %s", column)
 	}
 	rows, err := db.conn.Query(
-		fmt.Sprintf("SELECT DISTINCT %[1]s AS v FROM products WHERE %[1]s != '' AND discontinued = 0 ORDER BY v", col),
+		fmt.Sprintf("SELECT DISTINCT %[1]s AS v FROM products WHERE %[1]s != '' AND unavailable = '' ORDER BY v", col),
 	)
 	if err != nil {
 		return nil, err
@@ -409,21 +409,25 @@ func (db *DB) KnownOnSale(onSale map[string]bool, n int) ([]systembolaget.Produc
 	return known, nil
 }
 
-// ApplyDiscontinued deletes the gone products, except those something still
-// refers to (a list, event, roll game, comment or note): they are flagged as
-// discontinued instead. Products in sold have the flag cleared.
-func (db *DB) ApplyDiscontinued(gone, sold []systembolaget.ProductRef) (removed, kept int, err error) {
+// ApplyStatuses deletes the products that aren't on sale, except those something
+// still refers to (a list, event, roll game, comment or note): they are marked
+// as unavailable instead. Products on sale have that mark cleared.
+func (db *DB) ApplyStatuses(products map[systembolaget.Status][]systembolaget.ProductRef) (removed, kept int, err error) {
 	tx, err := db.conn.Begin()
 	if err != nil {
 		return 0, 0, err
 	}
 	defer tx.Rollback()
 
-	for flag, refs := range [][]systembolaget.ProductRef{0: sold, 1: gone} {
+	var remove []systembolaget.ProductRef
+	for status, refs := range products {
 		for _, r := range refs {
-			if _, err := tx.Exec("UPDATE products SET discontinued = ? WHERE product_id = ?", flag, r.ID); err != nil {
+			if _, err := tx.Exec("UPDATE products SET unavailable = ? WHERE product_id = ?", string(status), r.ID); err != nil {
 				return 0, 0, err
 			}
+		}
+		if status != systembolaget.OnSale {
+			remove = append(remove, refs...)
 		}
 	}
 
@@ -450,7 +454,7 @@ func (db *DB) ApplyDiscontinued(gone, sold []systembolaget.ProductRef) (removed,
 		return 0, 0, err
 	}
 
-	for _, r := range gone {
+	for _, r := range remove {
 		res, err := tx.Exec(unused, r.ID)
 		if err != nil {
 			return 0, 0, fmt.Errorf("removing product %s: %w", r.ID, err)

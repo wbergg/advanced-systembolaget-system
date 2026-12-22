@@ -250,9 +250,9 @@ export interface SyncProgress {
 
 export interface SyncResult {
   synced: number
-  removed?: number // discontinued, deleted
-  discontinued?: number // discontinued, kept because they are in use
-  checkSkipped?: string // why discontinued products weren't looked for
+  removed?: number // no longer available, deleted
+  kept?: number // the same, but kept because they are in use
+  checkSkipped?: string // why such products weren't looked for
 }
 
 export async function syncProducts(
@@ -641,7 +641,7 @@ export interface SharedListItem {
   taste: string
   usage: string
   isOrganic: boolean
-  isDiscontinued: boolean
+  unavailable: '' | 'discontinued' | 'local' | 'soldout'
   quantity: number
   addedBy: string
   addedAt: string

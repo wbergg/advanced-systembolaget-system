@@ -320,7 +320,7 @@ body.sb-public #app {
   font-weight: 600;
 }
 
-.badge-discontinued {
+.badge-unavailable {
   background: var(--bg-muted);
   color: var(--text-muted);
   border: 1px solid var(--border);

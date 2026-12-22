@@ -510,16 +510,16 @@ func syncProducts(database *db.DB) gin.HandlerFunc {
 		}
 
 		result := gin.H{"synced": len(products)}
-		removed, kept, err := removeDiscontinued(database, cfg.APIKey, body.Filters, onSale, reportCheck)
+		removed, kept, err := removeUnavailable(database, cfg.APIKey, body.Filters, onSale, reportCheck)
 		if err != nil {
 			// The sync itself worked, so report this without failing it.
 			result["checkSkipped"] = err.Error()
 		} else {
 			result["removed"] = removed
-			result["discontinued"] = kept
+			result["kept"] = kept
 			if removed+kept > 0 {
 				claims := auth.ClaimsFromContext(c)
-				database.AuditLog(claims.UserID, "remove_discontinued", fmt.Sprintf("%d removed, %d kept as discontinued", removed, kept))
+				database.AuditLog(claims.UserID, "remove_unavailable", fmt.Sprintf("%d unavailable products removed, %d kept because in use", removed, kept))
 			}
 		}
 		c.SSEvent("done", result)
@@ -527,9 +527,10 @@ func syncProducts(database *db.DB) gin.HandlerFunc {
 	}
 }
 
-// removeDiscontinued clears out stored products that a sync with these filters
-// should have returned but didn't, once a lookup confirms they are gone.
-func removeDiscontinued(database *db.DB, apiKey string, filters map[string]string, onSale map[string]bool, progress func(done, total int)) (removed, kept int, err error) {
+// removeUnavailable clears out stored products that a sync with these filters
+// should have returned but didn't, once a lookup confirms that they
+// can't be bought anymore.
+func removeUnavailable(database *db.DB, apiKey string, filters map[string]string, onSale map[string]bool, progress func(done, total int)) (removed, kept int, err error) {
 	scope, err := syncScope(filters)
 	if err != nil {
 		return 0, 0, err
@@ -542,11 +543,11 @@ func removeDiscontinued(database *db.DB, apiKey string, filters map[string]strin
 	if err != nil {
 		return 0, 0, err
 	}
-	gone, sold, err := systembolaget.FindDiscontinued(apiKey, missing, known, progress)
+	statuses, err := systembolaget.LookupStatuses(apiKey, missing, known, progress)
 	if err != nil {
 		return 0, 0, err
 	}
-	return database.ApplyDiscontinued(gone, sold)
+	return database.ApplyStatuses(statuses)
 }
 
 // syncScope translates sync filters into the stored products they cover. It
@@ -656,8 +657,8 @@ func debugSBProbe() gin.HandlerFunc {
 				reasons = append(reasons, "isDiscontinued")
 			}
 			// As in a sync, a failed lookup is no reason to reject.
-			if gone, err := systembolaget.IsDiscontinuedOnline(cfg.APIKey, rp.ProductID); err == nil && gone {
-				reasons = append(reasons, "discontinuedOnline")
+			if status, err := systembolaget.FetchStatus(cfg.APIKey, systembolaget.ProductRef{ID: rp.ProductID, Number: rp.ProductNumber}); err == nil && status != systembolaget.OnSale {
+				reasons = append(reasons, "unavailable: "+string(status))
 			}
 			if rp.IsCompletelyOutOfStock {
 				reasons = append(reasons, "isCompletelyOutOfStock")

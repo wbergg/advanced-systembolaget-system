@@ -216,9 +216,12 @@ CREATE TABLE IF NOT EXISTS audit_log (
 
 	conn.Exec("ALTER TABLE products ADD COLUMN category_level3 TEXT")
 
-	// Migration: products Systembolaget no longer sells, kept because something
-	// still refers to them. Syncing such a product again clears the flag.
-	conn.Exec("ALTER TABLE products ADD COLUMN discontinued INTEGER NOT NULL DEFAULT 0")
+	// Migration: why a product can't be bought (a systembolaget.Status), empty if
+	// it can. Only products something still refers to are kept in that state.
+	// Syncing such a product again clears it.
+	conn.Exec("ALTER TABLE products ADD COLUMN unavailable TEXT NOT NULL DEFAULT ''")
+	// Replaces the discontinued flag, which some databases have.
+	conn.Exec("UPDATE products SET unavailable = 'discontinued', discontinued = 0 WHERE discontinued = 1")
 
 	// Migration: archived events (preserve roll/score history without deletion)
 	conn.Exec("ALTER TABLE events ADD COLUMN archived_at DATETIME")
