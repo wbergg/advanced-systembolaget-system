@@ -3,8 +3,11 @@ import { ref, computed } from 'vue'
 import Password from 'primevue/password'
 import Button from 'primevue/button'
 import { changePassword } from '../api/client'
+import { useAuthStore } from '../stores/auth'
 
 const emit = defineEmits<{ close: [] }>()
+
+const authStore = useAuthStore()
 
 const currentPassword = ref('')
 const newPassword = ref('')
@@ -24,7 +27,7 @@ async function doChange() {
   error.value = null
   success.value = false
   try {
-    await changePassword(currentPassword.value, newPassword.value)
+    authStore.setToken(await changePassword(currentPassword.value, newPassword.value))
     success.value = true
     currentPassword.value = ''
     newPassword.value = ''

@@ -230,5 +230,10 @@ CREATE TABLE IF NOT EXISTS audit_log (
 	// Migration: archived events (preserve roll/score history without deletion)
 	conn.Exec("ALTER TABLE events ADD COLUMN archived_at DATETIME")
 
+	// Migration: revoking access. Tokens carry the token_version they were issued
+	// with, and deleted users are kept because other tables refer to them.
+	conn.Exec("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0")
+	conn.Exec("ALTER TABLE users ADD COLUMN deleted_at DATETIME")
+
 	return nil
 }

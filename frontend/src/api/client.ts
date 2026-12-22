@@ -24,7 +24,8 @@ export interface AuthUser {
   role: string
 }
 
-export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+// Changing the password ends all sessions. Returns a new token for this one.
+export async function changePassword(currentPassword: string, newPassword: string): Promise<string> {
   const res = await authFetch('/api/me/password', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -34,6 +35,7 @@ export async function changePassword(currentPassword: string, newPassword: strin
     const data = await res.json()
     throw new Error(data.error || 'Failed to change password')
   }
+  return (await res.json()).token
 }
 
 // Admin API

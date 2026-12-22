@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -84,6 +86,13 @@ func (h *UserHandler) Update(c *gin.Context) {
 		return
 	}
 
+	// Together with the check in Delete, this keeps at least one admin around.
+	claims := auth.ClaimsFromContext(c)
+	if id == claims.UserID && req.Role != "admin" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "you can't remove your own admin role"})
+		return
+	}
+
 	user := &db.User{
 		ID:       id,
 		Username: req.Username,
@@ -104,7 +113,6 @@ func (h *UserHandler) Update(c *gin.Context) {
 		return
 	}
 
-	claims := auth.ClaimsFromContext(c)
 	h.DB.AuditLog(claims.UserID, "update_user", user.Username)
 
 	c.JSON(http.StatusOK, user)
@@ -117,12 +125,20 @@ func (h *UserHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	if err := h.DB.DeleteUser(id); err != nil {
+	claims := auth.ClaimsFromContext(c)
+	if id == claims.UserID {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "you can't delete your own account"})
+		return
+	}
+
+	if err := h.DB.DeleteUser(id); errors.Is(err, sql.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		return
+	} else if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete user"})
 		return
 	}
 
-	claims := auth.ClaimsFromContext(c)
 	h.DB.AuditLog(claims.UserID, "delete_user", strconv.Itoa(id))
 
 	c.Status(http.StatusNoContent)

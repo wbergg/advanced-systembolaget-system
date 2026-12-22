@@ -33,6 +33,9 @@ type AppConfig struct {
 	AdminPass string `json:"admin_pass"`
 	ListenIP  string `json:"listen_ip"`
 	Port      string `json:"port"`
+	// TrustedProxies are the addresses (IP or CIDR) of reverse proxies whose
+	// X-Forwarded-For header tells the real client address.
+	TrustedProxies []string `json:"trusted_proxies"`
 }
 
 const (
@@ -98,6 +101,10 @@ func main() {
 	userHandler := &handlers.UserHandler{DB: database}
 
 	r := gin.Default()
+	// Trusting everyone, Gin's default, would let clients dodge the login limits.
+	if err := r.SetTrustedProxies(appCfg.TrustedProxies); err != nil {
+		log.Fatalf("Config error: trusted_proxies: %v", err)
+	}
 	r.Use(cors.Default())
 
 	api := r.Group("/api")
@@ -107,7 +114,7 @@ func main() {
 
 		// Authenticated
 		authed := api.Group("/")
-		authed.Use(auth.JWTMiddleware(jwtSecret))
+		authed.Use(auth.JWTMiddleware(jwtSecret, database))
 		{
 			authed.GET("/me", authHandler.Me)
 			authed.PUT("/me/password", authHandler.ChangePassword)
@@ -179,7 +186,7 @@ func main() {
 
 		// Admin
 		admin := api.Group("/admin")
-		admin.Use(auth.JWTMiddleware(jwtSecret), auth.AdminOnly())
+		admin.Use(auth.JWTMiddleware(jwtSecret, database), auth.AdminOnly())
 		{
 			admin.GET("/users", userHandler.List)
 			admin.POST("/users", userHandler.Create)

@@ -34,6 +34,11 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.setItem('user', JSON.stringify(data.user))
   }
 
+  function setToken(newToken: string) {
+    token.value = newToken
+    localStorage.setItem('token', newToken)
+  }
+
   async function impersonate(userId: number) {
     adminToken.value = token.value
     adminUser.value = user.value
@@ -82,5 +87,5 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem('adminUser')
   }
 
-  return { token, user, adminUser, isLoggedIn, isAdmin, isImpersonating, login, impersonate, stopImpersonating, logout }
+  return { token, user, adminUser, isLoggedIn, isAdmin, isImpersonating, login, setToken, impersonate, stopImpersonating, logout }
 })

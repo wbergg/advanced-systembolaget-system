@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"unicode"
@@ -16,7 +17,13 @@ import (
 type AuthHandler struct {
 	DB        *db.DB
 	JWTSecret string
+
+	limiter auth.LoginLimiter
 }
+
+// dummyHash is compared against when a username doesn't exist, so that the
+// response time doesn't tell. It must have the same cost as real hashes.
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("no such user"), bcrypt.DefaultCost)
 
 type loginRequest struct {
 	Username string `json:"username"`
@@ -35,8 +42,15 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
+	if wait := h.limiter.Attempt(c.ClientIP(), req.Username); wait > 0 {
+		c.Header("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": fmt.Sprintf("too many failed logins, try again in %d min", int(math.Ceil(wait.Minutes())))})
+		return
+	}
+
 	user, err := h.DB.GetUserByUsername(req.Username)
 	if err != nil {
+		bcrypt.CompareHashAndPassword(dummyHash, []byte(req.Password))
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
 		return
 	}
@@ -46,7 +60,9 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	token, err := auth.GenerateToken(h.JWTSecret, user.ID, user.Username, user.Role)
+	h.limiter.Succeeded(c.ClientIP(), req.Username)
+
+	token, err := auth.GenerateToken(h.JWTSecret, user, nil)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
 		return
@@ -131,7 +147,19 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 	}
 
 	h.DB.AuditLog(claims.UserID, "change_password", "")
-	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+
+	// The change ended all of the user's sessions, so replace the current one.
+	user, err = h.DB.GetUserByID(claims.UserID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "password changed, please log in again"})
+		return
+	}
+	token, err := auth.GenerateToken(h.JWTSecret, user, claims.Impersonator)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "password changed, please log in again"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok", "token": token})
 }
 
 func (h *AuthHandler) Impersonate(c *gin.Context) {
@@ -149,7 +177,11 @@ func (h *AuthHandler) Impersonate(c *gin.Context) {
 		return
 	}
 
-	token, err := auth.GenerateToken(h.JWTSecret, user.ID, user.Username, user.Role)
+	impersonator := claims.Impersonator
+	if impersonator == nil {
+		impersonator = &auth.Impersonator{UserID: claims.UserID, TokenVersion: claims.TokenVersion}
+	}
+	token, err := auth.GenerateToken(h.JWTSecret, user, impersonator)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
 		return

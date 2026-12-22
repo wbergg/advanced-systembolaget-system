@@ -114,6 +114,10 @@ Leave comments on products (visible to all users) and personal notes (visible on
 
 Admin panel for creating/managing users. Role-based access (admin/user), password requirements (10+ chars, uppercase, digit), audit logging, and admin impersonation for debugging.
 
+Changing a password ends all of that user's sessions, and role changes apply at once. Deleted users can't log in, but what they made (lists, events, comments, audit log) is kept, with "(deleted #id)" after their name.
+
+Failed logins are limited per client address: 10 per username and 50 in total within 15 minutes. Behind a reverse proxy, set `trusted_proxies`, or all visitors count as one address.
+
 ## API
 
 All endpoints are under `/api/`. Authentication uses JWT tokens (24h expiry).
@@ -182,6 +186,7 @@ Add one line to `paramMappings` in `internal/systembolaget/params.go`:
 | `admin_pass` | Initial admin password (hashed with bcrypt on seed) | *required* |
 | `listen_ip` | IP address to bind to | `0.0.0.0` |
 | `port` | Port to listen on | `8080` |
+| `trusted_proxies` | Addresses (IP or CIDR) of reverse proxies whose `X-Forwarded-For` header is trusted, e.g. `["172.18.0.1"]` | none |
 | `printer.enabled` | Enable receipt-printer integration for roll events | `false` |
 | `printer.url` | HTTP endpoint that accepts `stext`/`print_text`/`cut_command` form posts | |
 
