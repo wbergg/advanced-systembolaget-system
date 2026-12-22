@@ -49,6 +49,31 @@ function productUrl(item: SharedListItem) {
   return `https://www.systembolaget.se/produkt/${catSlug}/${nameSlug}-${item.productNumber}/`
 }
 
+// Only systembolaget.se itself can write to a visitor's lists there, so the
+// list is handed over in the URL to public/systembolaget-save.user.js.
+const SAVER_SCRIPT = '/systembolaget-save.user.js'
+const showSaverHelp = ref(false)
+
+const savableItems = computed(() => (list.value?.items || []).filter(i => i.unavailable !== 'discontinued'))
+const discontinuedCount = computed(() => (list.value?.items?.length || 0) - savableItems.value.length)
+
+function saveToSystembolaget() {
+  // Set by the userscript when it is installed.
+  if (!document.documentElement.dataset.assSaver) {
+    showSaverHelp.value = true
+    return
+  }
+  const payload = {
+    name: list.value?.name,
+    items: savableItems.value.map(i => [i.productId, i.quantity]),
+  }
+  window.open(`https://www.systembolaget.se/#ass-list=${encodeURIComponent(JSON.stringify(payload))}`, '_blank', 'noopener')
+}
+
+function reloadPage() {
+  window.location.reload()
+}
+
 function imageUrl(item: SharedListItem, size: string) {
   if (!item.imageUrl) return ''
   return item.imageUrl.replace('_400.', `_${size}.`)
@@ -174,6 +199,24 @@ function tastePreview(item: SharedListItem) {
               <span class="sb-list-country">{{ item.country }}</span>
             </div>
           </a>
+        </div>
+
+        <div v-if="savableItems.length > 0" class="sb-save">
+          <button class="sb-save-btn" @click="saveToSystembolaget">Spara listan</button>
+          <p class="sb-save-note">
+            Saves to your own lists on systembolaget.se.
+            <template v-if="discontinuedCount"> Discontinued products ({{ discontinuedCount }}) are left out.</template>
+          </p>
+
+          <div v-if="showSaverHelp" class="sb-save-help">
+            <h2>One-time setup</h2>
+            <p>Only systembolaget.se can add to your lists there, so saving needs a small browser script. It works in desktop browsers.</p>
+            <ol>
+              <li>Install <a href="https://www.tampermonkey.net/" target="_blank" rel="noopener">Tampermonkey</a>. In Chrome and Edge, also turn on "Allow user scripts" in the extension's details.</li>
+              <li><a :href="SAVER_SCRIPT" target="_blank" rel="noopener">Install the script</a>.</li>
+              <li><button class="sb-link-btn" @click="reloadPage">Reload this page</button> and press "Spara listan" again.</li>
+            </ol>
+          </div>
         </div>
 
       </template>
@@ -560,6 +603,79 @@ function tastePreview(item: SharedListItem) {
   color: #aaa;
 }
 
+/* Save to Systembolaget */
+.sb-save {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+  margin-bottom: 2rem;
+}
+
+.sb-save-btn {
+  border: 0;
+  border-radius: 999px;
+  background: #2d6a4f;
+  color: #fff;
+  padding: 0.75rem 1.5rem;
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.sb-save-btn:hover {
+  background: #24543f;
+}
+
+.sb-save-btn:focus-visible {
+  outline: 2px solid #2D2926;
+  outline-offset: 2px;
+}
+
+.sb-save-note {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #666;
+}
+
+.sb-save-help {
+  align-self: stretch;
+  background: #f5f0eb;
+  border-radius: 4px;
+  padding: 1rem;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.sb-save-help h2 {
+  font-size: 1rem;
+  margin: 0 0 0.25rem 0;
+}
+
+.sb-save-help p {
+  margin: 0 0 0.5rem 0;
+}
+
+.sb-save-help ol {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.sb-save-help a,
+.sb-link-btn {
+  color: #2d6a4f;
+  text-decoration: underline;
+}
+
+.sb-link-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
 
 @media (max-width: 768px) {
   .sb-header-inner {
@@ -614,6 +730,15 @@ function tastePreview(item: SharedListItem) {
 
   .sb-list-right {
     min-width: 70px;
+  }
+
+  .sb-save {
+    align-items: stretch;
+    text-align: center;
+  }
+
+  .sb-save-help {
+    text-align: left;
   }
 }
 

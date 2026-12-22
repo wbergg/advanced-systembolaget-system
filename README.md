@@ -79,7 +79,7 @@ After each sync (except text searches), stored products that the sync should hav
 
 ### Shared lists
 
-Create collaborative shopping lists, add products with quantities, and share them with other users. Lock lists when finalized. Each list gets a public link (`/delad-lista/{uuid}`) viewable without login. Supports JSON export/import for transferring lists between instances.
+Create collaborative shopping lists, add products with quantities, and share them with other users. Lock lists when finalized. Each list gets a public link (`/delad-lista/{uuid}`) viewable without login. Its "Spara listan" button saves the list to the visitor's own lists on systembolaget.se, using a userscript they install once (`frontend/public/systembolaget-save.user.js`). Supports JSON export/import for transferring lists between instances.
 
 ### Tasting events
 
