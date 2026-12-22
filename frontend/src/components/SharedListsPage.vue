@@ -490,6 +490,7 @@ onMounted(loadLists)
             </td>
             <td>
               <strong>{{ item.productNameBold }}</strong><span v-if="item.productNameThin" class="text-muted">&nbsp;{{ item.productNameThin }}</span>
+              <span v-if="item.isDiscontinued" class="badge-discontinued" style="margin-left: 0.5rem">Discontinued</span>
               <br><span class="text-small text-muted">{{ item.producerName }}</span>
             </td>
             <td class="text-muted">{{ categoryText(item) }}</td>

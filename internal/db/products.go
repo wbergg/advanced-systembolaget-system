@@ -117,14 +117,8 @@ func categoryCondition(paths []string) (string, []any) {
 	return "(" + strings.Join(anyOf, " OR ") + ")", args
 }
 
-func (db *DB) ListProducts(f ListFilter) ([]ProductWithNote, int, error) {
-	if f.Page < 1 {
-		f.Page = 1
-	}
-	if f.PageSize < 1 {
-		f.PageSize = 50
-	}
-
+// conditions builds the WHERE conditions selecting the products f matches.
+func (f ListFilter) conditions() ([]string, []any) {
 	var where []string
 	var args []any
 
@@ -188,10 +182,20 @@ func (db *DB) ListProducts(f ListFilter) ([]ProductWithNote, int, error) {
 		where = append(where, "p.volume_text IN ("+strings.Join(placeholders, ",")+")")
 	}
 
-	whereClause := ""
-	if len(where) > 0 {
-		whereClause = "WHERE " + strings.Join(where, " AND ")
+	return where, args
+}
+
+func (db *DB) ListProducts(f ListFilter) ([]ProductWithNote, int, error) {
+	if f.Page < 1 {
+		f.Page = 1
 	}
+	if f.PageSize < 1 {
+		f.PageSize = 50
+	}
+
+	where, args := f.conditions()
+	where = append(where, "p.discontinued = 0")
+	whereClause := "WHERE " + strings.Join(where, " AND ")
 
 	// Count total
 	var total int
@@ -338,7 +342,7 @@ func (db *DB) DistinctValues(column string) ([]string, error) {
 		return nil, fmt.Errorf("invalid column: %s", column)
 	}
 	rows, err := db.conn.Query(
-		fmt.Sprintf("SELECT DISTINCT %[1]s AS v FROM products WHERE %[1]s != '' ORDER BY v", col),
+		fmt.Sprintf("SELECT DISTINCT %[1]s AS v FROM products WHERE %[1]s != '' AND discontinued = 0 ORDER BY v", col),
 	)
 	if err != nil {
 		return nil, err
@@ -354,6 +358,110 @@ func (db *DB) DistinctValues(column string) ([]string, error) {
 		vals = append(vals, v)
 	}
 	return vals, rows.Err()
+}
+
+// ProductsNotIn returns the stored products matching f that are missing from
+// onSale. Products added by hand are left out, as they need not exist at
+// Systembolaget.
+func (db *DB) ProductsNotIn(f ListFilter, onSale map[string]bool) ([]systembolaget.ProductRef, error) {
+	where, args := f.conditions()
+	where = append(where,
+		"p.product_number != ''",
+		"p.product_id NOT LIKE 'manual-%'",
+		"p.product_id NOT IN (SELECT detail FROM audit_log WHERE action = 'create_product')",
+	)
+	rows, err := db.conn.Query("SELECT p.product_id, p.product_number FROM products p WHERE "+strings.Join(where, " AND "), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var missing []systembolaget.ProductRef
+	for rows.Next() {
+		var r systembolaget.ProductRef
+		if err := rows.Scan(&r.ID, &r.Number); err != nil {
+			return nil, err
+		}
+		if !onSale[r.ID] {
+			missing = append(missing, r)
+		}
+	}
+	return missing, rows.Err()
+}
+
+// KnownOnSale returns up to n stored products that are in onSale.
+func (db *DB) KnownOnSale(onSale map[string]bool, n int) ([]systembolaget.ProductRef, error) {
+	var known []systembolaget.ProductRef
+	for id := range onSale {
+		if len(known) == n {
+			break
+		}
+		r := systembolaget.ProductRef{ID: id}
+		err := db.conn.QueryRow("SELECT product_number FROM products WHERE product_id = ?", id).Scan(&r.Number)
+		if err == sql.ErrNoRows {
+			continue // on sale, but not something we store
+		}
+		if err != nil {
+			return nil, err
+		}
+		known = append(known, r)
+	}
+	return known, nil
+}
+
+// ApplyDiscontinued deletes the gone products, except those something still
+// refers to (a list, event, roll game, comment or note): they are flagged as
+// discontinued instead. Products in sold have the flag cleared.
+func (db *DB) ApplyDiscontinued(gone, sold []systembolaget.ProductRef) (removed, kept int, err error) {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback()
+
+	for flag, refs := range [][]systembolaget.ProductRef{0: sold, 1: gone} {
+		for _, r := range refs {
+			if _, err := tx.Exec("UPDATE products SET discontinued = ? WHERE product_id = ?", flag, r.ID); err != nil {
+				return 0, 0, err
+			}
+		}
+	}
+
+	// Ask the schema what refers to products, so no table can be forgotten
+	// (older databases also have basket_items).
+	rows, err := tx.Query(`
+		SELECT m.name, fk."from"
+		FROM sqlite_master m, pragma_foreign_key_list(m.name) fk
+		WHERE m.type = 'table' AND fk."table" = 'products'
+	`)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	unused := "DELETE FROM products WHERE product_id = ?"
+	for rows.Next() {
+		var table, column string
+		if err := rows.Scan(&table, &column); err != nil {
+			return 0, 0, err
+		}
+		unused += fmt.Sprintf(` AND NOT EXISTS (SELECT 1 FROM "%s" r WHERE r."%s" = products.product_id)`, table, column)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, 0, err
+	}
+
+	for _, r := range gone {
+		res, err := tx.Exec(unused, r.ID)
+		if err != nil {
+			return 0, 0, fmt.Errorf("removing product %s: %w", r.ID, err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			removed++
+		} else {
+			kept++
+		}
+	}
+	return removed, kept, tx.Commit()
 }
 
 func (db *DB) DeleteProduct(id string) error {

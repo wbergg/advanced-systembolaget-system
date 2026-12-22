@@ -216,6 +216,10 @@ CREATE TABLE IF NOT EXISTS audit_log (
 
 	conn.Exec("ALTER TABLE products ADD COLUMN category_level3 TEXT")
 
+	// Migration: products Systembolaget no longer sells, kept because something
+	// still refers to them. Syncing such a product again clears the flag.
+	conn.Exec("ALTER TABLE products ADD COLUMN discontinued INTEGER NOT NULL DEFAULT 0")
+
 	// Migration: archived events (preserve roll/score history without deletion)
 	conn.Exec("ALTER TABLE events ADD COLUMN archived_at DATETIME")
 

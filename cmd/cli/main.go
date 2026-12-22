@@ -41,7 +41,7 @@ func main() {
 	}
 
 	query := systembolaget.BuildQueryFromFlags(flagValues)
-	products, err := systembolaget.FetchAll(cfg.APIKey, query, func(page, totalPages, totalProducts int) {
+	products, _, err := systembolaget.FetchAll(cfg.APIKey, query, func(page, totalPages, totalProducts int) {
 		fmt.Fprintf(os.Stderr, "page %d/%d (%d products)\n", page, totalPages, totalProducts)
 	})
 	if err != nil {

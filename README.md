@@ -73,6 +73,8 @@ The frontend is embedded into the Go binary via `go:embed` and served as a singl
 
 Search and filter the full Systembolaget catalog. Sync products from Systembolaget's API directly from the web UI (with real-time progress via SSE). Filters include category at every level (e.g. Öl, Öl / Ale, Öl / Ljus lager / Internationell stil), price range, ABV%, country, packaging, producer, vintage, and free text.
 
+After each sync (except text searches), stored products that the sync should have returned but didn't are looked up by number. Those Systembolaget no longer sells are removed, unless they are in a list, event or roll game, or have comments or notes: those are kept, marked as discontinued and hidden from the product list. Products added by hand are never removed.
+
 ### Shared lists
 
 Create collaborative shopping lists, add products with quantities, and share them with other users. Lock lists when finalized. Each list gets a public link (`/delad-lista/{uuid}`) viewable without login. Supports JSON export/import for transferring lists between instances.

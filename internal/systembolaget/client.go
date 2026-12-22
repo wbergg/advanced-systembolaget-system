@@ -2,14 +2,17 @@ package systembolaget
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -115,68 +118,57 @@ func fetchBody(client *http.Client, u string) ([]byte, error) {
 	return io.ReadAll(resp.Body)
 }
 
+// apiClient has a timeout so one stuck request can't hang a whole sync.
+var apiClient = &http.Client{Timeout: 30 * time.Second}
+
 // ProgressFunc is called after each page is fetched.
 type ProgressFunc func(page, totalPages, totalProducts int)
 
-func FetchAll(apiKey string, query url.Values, progress ProgressFunc) ([]Product, error) {
+// fetchWorkers is how many requests run at once against Systembolaget.
+const fetchWorkers = 4
+
+// inParallel calls fn(0..n-1) from a few goroutines and waits for them all.
+func inParallel(n int, fn func(i int)) {
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range min(n, fetchWorkers) {
+		wg.Go(func() {
+			for i := range next {
+				fn(i)
+			}
+		})
+	}
+	for i := range n {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+}
+
+// FetchAll returns the products matching the query, minus those that can't be
+// bought normally (out of stock, regional, ...), and the IDs of every product
+// on sale that the search returned, including the ones left out.
+func FetchAll(apiKey string, query url.Values, progress ProgressFunc) ([]Product, map[string]bool, error) {
+	raw, err := fetchAllRaw(apiKey, query, progress)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	var all []Product
-	page := 1
-
-	for {
-		query.Set("page", strconv.Itoa(page))
-
-		u := APIBaseURL + "?" + query.Encode()
-
-		req, err := http.NewRequest("GET", u, nil)
-		if err != nil {
-			return nil, err
+	onSale := make(map[string]bool, len(raw))
+	for _, rp := range raw {
+		if !rp.IsDiscontinued {
+			onSale[rp.ProductID] = true
 		}
-		req.Header.Set("Ocp-Apim-Subscription-Key", apiKey)
-		req.Header.Set("Origin", SystembolagetURL)
-		req.Header.Set("Accept", "application/json")
-
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return nil, fmt.Errorf("request failed (page %d): %w", page, err)
+		if rp.IsRegionalRestricted || rp.IsDiscontinued || rp.IsCompletelyOutOfStock || rp.IsTemporaryOutOfStock || rp.RestrictedParcelQuantity > 0 {
+			continue
 		}
-
-		if resp.StatusCode == http.StatusUnauthorized {
-			resp.Body.Close()
-			return nil, fmt.Errorf("API key invalid or expired")
+		p := rp.Product
+		if len(rp.Images) > 0 {
+			img := rp.Images[0]
+			p.ImageURL = img.ImageURL + "_400." + img.FileType
 		}
-
-		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
-			return nil, fmt.Errorf("API returned status %d on page %d", resp.StatusCode, page)
-		}
-
-		var sr SearchResponse
-		if err := json.NewDecoder(resp.Body).Decode(&sr); err != nil {
-			resp.Body.Close()
-			return nil, fmt.Errorf("failed to decode response (page %d): %w", page, err)
-		}
-		resp.Body.Close()
-
-		for _, rp := range sr.Products {
-			if rp.IsRegionalRestricted || rp.IsDiscontinued || rp.IsCompletelyOutOfStock || rp.IsTemporaryOutOfStock || rp.RestrictedParcelQuantity > 0 {
-				continue
-			}
-			p := rp.Product
-			if len(rp.Images) > 0 {
-				img := rp.Images[0]
-				p.ImageURL = img.ImageURL + "_400." + img.FileType
-			}
-			all = append(all, p)
-		}
-
-		if progress != nil {
-			progress(page, sr.Metadata.TotalPages, len(all))
-		}
-
-		if sr.Metadata.NextPage == -1 || sr.Metadata.NextPage <= page {
-			break
-		}
-		page = sr.Metadata.NextPage
+		all = append(all, p)
 	}
 
 	// Deduplicate by name + volume so different package sizes of the same beer
@@ -199,7 +191,188 @@ func FetchAll(apiKey string, query url.Values, progress ProgressFunc) ([]Product
 		}
 	}
 
-	return deduped, nil
+	return deduped, onSale, nil
+}
+
+// fetchAllRaw pages through every result of a query.
+//
+// Pages overlap where products tie in the sort order, so a single pass repeats
+// some products and misses others. Reading the list from both ends fills the
+// gaps. It also doubles how far we reach, as the API stops at about 10,000
+// products per search. A query too big even for that is split by category.
+func fetchAllRaw(apiKey string, query url.Values, progress ProgressFunc) ([]RawProduct, error) {
+	type search struct {
+		query           url.Values
+		pages, docCount int
+	}
+	prepare := func(q url.Values) (search, SearchResponse, error) {
+		_, sr, err := FetchRaw(apiKey, q)
+		return search{q, sr.Metadata.TotalPages, sr.Metadata.DocCount}, sr, err
+	}
+
+	whole, sr, err := prepare(query)
+	if err != nil {
+		return nil, err
+	}
+	searches := []search{whole}
+	pageSize := len(sr.Products)
+	if whole.docCount > 2*whole.pages*pageSize && query.Get("categoryLevel1") == "" {
+		searches = nil
+		for _, category := range facetValues(sr)["categorylevel1"] {
+			q := maps.Clone(query)
+			q.Set("categoryLevel1", category)
+			part, _, err := prepare(q)
+			if err != nil {
+				return nil, err
+			}
+			searches = append(searches, part)
+		}
+	}
+
+	var (
+		mu         sync.Mutex
+		firstErr   error
+		found      []RawProduct
+		added      = map[string]bool{} // IDs in found
+		seen       = map[string]bool{} // also counts pages still being read
+		done       int
+		totalPages int
+	)
+	for _, s := range searches {
+		totalPages += 2 * s.pages
+	}
+
+	for _, s := range searches {
+		before := len(found)
+		complete := func() bool { return len(found)-before >= s.docCount }
+
+		for _, reverse := range []bool{false, true} {
+			q := maps.Clone(s.query)
+			if q.Get("sortBy") == "" {
+				q.Set("sortBy", "Name")
+			}
+			descending := strings.EqualFold(q.Get("sortDirection"), "Descending")
+			if descending != reverse {
+				q.Set("sortDirection", "Descending")
+			} else {
+				q.Set("sortDirection", "Ascending")
+			}
+
+			pages := make([][]RawProduct, s.pages)
+			inParallel(s.pages, func(i int) {
+				mu.Lock()
+				stop := firstErr != nil
+				mu.Unlock()
+				if stop {
+					return
+				}
+
+				pq := maps.Clone(q)
+				pq.Set("page", strconv.Itoa(i+1))
+				products, _, err := FetchRaw(apiKey, pq)
+
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					if firstErr == nil {
+						firstErr = fmt.Errorf("page %d: %w", i+1, err)
+					}
+					return
+				}
+				pages[i] = products
+				for _, p := range products {
+					seen[p.ProductID] = true
+				}
+				done++
+				if progress != nil {
+					progress(done, totalPages, len(seen))
+				}
+			})
+			if firstErr != nil {
+				return nil, firstErr
+			}
+
+			for _, page := range pages {
+				for _, p := range page {
+					if !added[p.ProductID] {
+						added[p.ProductID] = true
+						found = append(found, p)
+					}
+				}
+			}
+			if complete() {
+				if !reverse {
+					totalPages -= s.pages // no second pass needed
+				}
+				break
+			}
+		}
+	}
+	return found, nil
+}
+
+// ProductRef identifies a stored product.
+type ProductRef struct {
+	ID     string
+	Number string
+}
+
+// FindDiscontinued looks each product up by number and splits them into those
+// Systembolaget no longer sells and those it does. Its search simply leaves out
+// discontinued products, so "not found" is the only signal there is. Products
+// whose lookup fails end up in neither list.
+//
+// known are products certain to be on sale. If the lookup can't find them, it
+// isn't working and nothing it says can be trusted, so an error is returned.
+func FindDiscontinued(apiKey string, products, known []ProductRef, progress func(done, total int)) (gone, sold []ProductRef, err error) {
+	if len(known) == 0 {
+		return nil, nil, errors.New("no known product to verify the lookup with")
+	}
+	for _, p := range known {
+		ok, err := isSold(apiKey, p)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			return nil, nil, fmt.Errorf("lookup did not find product %s, which is on sale", p.Number)
+		}
+	}
+
+	var mu sync.Mutex
+	done := 0
+	inParallel(len(products), func(i int) {
+		ok, err := isSold(apiKey, products[i])
+
+		mu.Lock()
+		defer mu.Unlock()
+		done++
+		switch {
+		case err != nil: // unknown, leave it alone
+		case ok:
+			sold = append(sold, products[i])
+		default:
+			gone = append(gone, products[i])
+		}
+		if progress != nil {
+			progress(done, len(products))
+		}
+	})
+	return gone, sold, nil
+}
+
+func isSold(apiKey string, ref ProductRef) (bool, error) {
+	q := url.Values{"size": {"30"}, "textQuery": {ref.Number}}
+	products, _, err := FetchRaw(apiKey, q)
+	if err != nil {
+		return false, err
+	}
+	for _, p := range products {
+		// Compare IDs: numbers of discontinued products are reused for new ones.
+		if p.ProductID == ref.ID && !p.IsDiscontinued {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // FetchRaw hits the Systembolaget API once with the given query and returns
@@ -216,7 +389,7 @@ func FetchRaw(apiKey string, query url.Values) ([]RawProduct, SearchResponse, er
 	req.Header.Set("Origin", SystembolagetURL)
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := apiClient.Do(req)
 	if err != nil {
 		return nil, SearchResponse{}, err
 	}
@@ -244,6 +417,18 @@ func FetchFilterOptions(apiKey string, query url.Values) (FilterOptions, error) 
 		return nil, err
 	}
 
+	facets := facetValues(sr)
+	opts := FilterOptions{}
+	for _, m := range ParamMappings {
+		if values, ok := facets[strings.ToLower(m.APIParam)]; ok {
+			opts[m.Flag] = values
+		}
+	}
+	return opts, nil
+}
+
+// facetValues returns the values of each facet, keyed by lowercase API name.
+func facetValues(sr SearchResponse) map[string][]string {
 	facets := map[string][]string{}
 	for i := range sr.Filters {
 		for f := &sr.Filters[i]; f != nil; f = f.Child {
@@ -254,12 +439,5 @@ func FetchFilterOptions(apiKey string, query url.Values) (FilterOptions, error) 
 			facets[strings.ToLower(f.Name)] = values
 		}
 	}
-
-	opts := FilterOptions{}
-	for _, m := range ParamMappings {
-		if values, ok := facets[strings.ToLower(m.APIParam)]; ok {
-			opts[m.Flag] = values
-		}
-	}
-	return opts, nil
+	return facets
 }

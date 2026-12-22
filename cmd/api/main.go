@@ -485,7 +485,7 @@ func syncProducts(database *db.DB) gin.HandlerFunc {
 		c.Header("Connection", "keep-alive")
 
 		query := systembolaget.BuildQueryFromMap(body.Filters)
-		products, err := systembolaget.FetchAll(cfg.APIKey, query, func(page, totalPages, totalProducts int) {
+		products, onSale, err := systembolaget.FetchAll(cfg.APIKey, query, func(page, totalPages, totalProducts int) {
 			c.SSEvent("progress", gin.H{
 				"page":       page,
 				"totalPages": totalPages,
@@ -505,9 +505,82 @@ func syncProducts(database *db.DB) gin.HandlerFunc {
 			return
 		}
 
-		c.SSEvent("done", gin.H{"synced": len(products)})
+		result := gin.H{"synced": len(products)}
+		removed, kept, err := removeDiscontinued(database, cfg.APIKey, body.Filters, onSale, func(done, total int) {
+			c.SSEvent("check", gin.H{"done": done, "total": total})
+			c.Writer.Flush()
+		})
+		if err != nil {
+			// The sync itself worked, so report this without failing it.
+			result["checkSkipped"] = err.Error()
+		} else {
+			result["removed"] = removed
+			result["discontinued"] = kept
+			if removed+kept > 0 {
+				claims := auth.ClaimsFromContext(c)
+				database.AuditLog(claims.UserID, "remove_discontinued", fmt.Sprintf("%d removed, %d kept as discontinued", removed, kept))
+			}
+		}
+		c.SSEvent("done", result)
 		c.Writer.Flush()
 	}
+}
+
+// removeDiscontinued clears out stored products that a sync with these filters
+// should have returned but didn't, once a lookup confirms they are gone.
+func removeDiscontinued(database *db.DB, apiKey string, filters map[string]string, onSale map[string]bool, progress func(done, total int)) (removed, kept int, err error) {
+	scope, err := syncScope(filters)
+	if err != nil {
+		return 0, 0, err
+	}
+	missing, err := database.ProductsNotIn(scope, onSale)
+	if err != nil || len(missing) == 0 {
+		return 0, 0, err
+	}
+	known, err := database.KnownOnSale(onSale, 3)
+	if err != nil {
+		return 0, 0, err
+	}
+	gone, sold, err := systembolaget.FindDiscontinued(apiKey, missing, known, progress)
+	if err != nil {
+		return 0, 0, err
+	}
+	return database.ApplyDiscontinued(gone, sold)
+}
+
+// syncScope translates sync filters into the stored products they cover. It
+// fails on filters we can't apply to stored products, such as free text.
+func syncScope(filters map[string]string) (db.ListFilter, error) {
+	var f db.ListFilter
+	for name, value := range filters {
+		if value == "" {
+			continue
+		}
+		switch name {
+		case "kategori", "typ", "stil": // combined below
+		case "butik", "sortera-pa", "i-riktning": // don't narrow the search
+		case "land":
+			f.Countries = []string{value}
+		case "forpackning":
+			f.Packagings = []string{value}
+		case "pris-fran", "pris-till":
+			price, err := strconv.ParseFloat(value, 64)
+			if err != nil {
+				return f, fmt.Errorf("invalid price %q", value)
+			}
+			if name == "pris-fran" {
+				f.MinPrice = &price
+			} else {
+				f.MaxPrice = &price
+			}
+		default:
+			return f, fmt.Errorf("not possible together with the filter %q", name)
+		}
+	}
+	if filters["kategori"]+filters["typ"]+filters["stil"] != "" {
+		f.Categories = []string{strings.Join([]string{filters["kategori"], filters["typ"], filters["stil"]}, db.CategoryPathSep)}
+	}
+	return f, nil
 }
 
 // syncOptions returns the values Systembolaget currently accepts for each sync

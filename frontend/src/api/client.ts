@@ -248,10 +248,18 @@ export interface SyncProgress {
   products: number
 }
 
+export interface SyncResult {
+  synced: number
+  removed?: number // discontinued, deleted
+  discontinued?: number // discontinued, kept because they are in use
+  checkSkipped?: string // why discontinued products weren't looked for
+}
+
 export async function syncProducts(
   filters: Record<string, string>,
   onProgress?: (p: SyncProgress) => void,
-): Promise<{ synced: number }> {
+  onCheck?: (p: { done: number; total: number }) => void,
+): Promise<SyncResult> {
   const res = await authFetch('/api/sync', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -262,7 +270,7 @@ export async function syncProducts(
   const reader = res.body!.getReader()
   const decoder = new TextDecoder()
   let buf = ''
-  let result: { synced: number } | null = null
+  let result: SyncResult | null = null
 
   while (true) {
     const { done, value } = await reader.read()
@@ -280,6 +288,8 @@ export async function syncProducts(
         const data = JSON.parse(line.slice(5).trim())
         if (event === 'progress' && onProgress) {
           onProgress(data)
+        } else if (event === 'check' && onCheck) {
+          onCheck(data)
         } else if (event === 'error') {
           throw new Error(data.error)
         } else if (event === 'done') {
@@ -631,6 +641,7 @@ export interface SharedListItem {
   taste: string
   usage: string
   isOrganic: boolean
+  isDiscontinued: boolean
   quantity: number
   addedBy: string
   addedAt: string

@@ -4,7 +4,7 @@ import Select from 'primevue/select'
 import InputText from 'primevue/inputtext'
 import Button from 'primevue/button'
 import ProgressBar from 'primevue/progressbar'
-import { getSyncOptions, syncProducts } from '../api/client'
+import { getSyncOptions, syncProducts, type SyncResult } from '../api/client'
 
 const emit = defineEmits<{ synced: []; cancel: [] }>()
 
@@ -89,6 +89,14 @@ const error = ref<string | null>(null)
 const progress = ref(0)
 const progressText = ref('')
 
+function resultText(res: SyncResult) {
+  const parts = [`Synced ${res.synced} products`]
+  if (res.removed) parts.push(`removed ${res.removed} discontinued`)
+  if (res.discontinued) parts.push(`kept ${res.discontinued} discontinued that are in lists, games or have comments`)
+  if (res.checkSkipped) parts.push(`did not check for discontinued products: ${res.checkSkipped}`)
+  return parts.join(', ')
+}
+
 async function doSync() {
   syncing.value = true
   result.value = null
@@ -105,11 +113,14 @@ async function doSync() {
     const res = await syncProducts(active, (p) => {
       progress.value = Math.round((p.page / p.totalPages) * 100)
       progressText.value = `Page ${p.page}/${p.totalPages} (${p.products} products)`
+    }, (p) => {
+      progress.value = Math.round((p.done / p.total) * 100)
+      progressText.value = `Checking for discontinued products ${p.done}/${p.total}`
     })
-    result.value = `Synced ${res.synced} products`
+    result.value = resultText(res)
     progress.value = 100
     progressText.value = ''
-    setTimeout(() => emit('synced'), 1500)
+    setTimeout(() => emit('synced'), 3000)
   } catch (e: any) {
     error.value = e.message || 'Sync failed'
   } finally {

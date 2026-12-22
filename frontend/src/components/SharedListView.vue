@@ -39,6 +39,7 @@ function slugify(str: string) {
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 }
 
+// Not for discontinued products: their number may now belong to another one.
 function productUrl(item: SharedListItem) {
   const catSlug = slugify(item.categoryLevel1)
   const nameSlug = slugify(item.productNameBold)
@@ -113,7 +114,7 @@ function tastePreview(item: SharedListItem) {
         <div v-if="listView === 'grid'" class="sb-grid">
           <a
             v-for="item in items" :key="item.productId"
-            :href="productUrl(item)"
+            :href="item.isDiscontinued ? undefined : productUrl(item)"
             target="_blank"
             rel="noopener"
             class="sb-card"
@@ -124,6 +125,7 @@ function tastePreview(item: SharedListItem) {
             <div class="sb-card-body">
               <div class="sb-card-badges">
                 <span v-if="item.isOrganic" class="sb-badge sb-badge-eco">Ekologisk</span>
+                <span v-if="item.isDiscontinued" class="badge-discontinued">Utgått</span>
               </div>
               <p class="sb-card-category">{{ item.categoryLevel1 }} &middot; {{ item.categoryLevel2 }}</p>
               <h3 class="sb-card-name">
@@ -147,7 +149,7 @@ function tastePreview(item: SharedListItem) {
         <div v-else class="sb-list">
           <a
             v-for="item in items" :key="item.productId"
-            :href="productUrl(item)"
+            :href="item.isDiscontinued ? undefined : productUrl(item)"
             target="_blank"
             rel="noopener"
             class="sb-list-item"
@@ -160,7 +162,7 @@ function tastePreview(item: SharedListItem) {
               <h3 class="sb-list-name">
                 {{ item.productNameBold }}<span v-if="item.productNameThin" class="sb-card-name-thin">&nbsp;{{ item.productNameThin }}</span>
               </h3>
-              <p class="sb-list-producer">{{ item.producerName }}</p>
+              <p class="sb-list-producer">{{ item.producerName }} <span v-if="item.isDiscontinued" class="badge-discontinued">Utgått</span></p>
             </div>
             <div class="sb-list-right">
               <span class="sb-list-price">{{ item.price.toFixed(2) }} kr</span>

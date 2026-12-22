@@ -320,6 +320,16 @@ body.sb-public #app {
   font-weight: 600;
 }
 
+.badge-discontinued {
+  background: var(--bg-muted);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  padding: 1px 8px;
+  border-radius: 12px;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
 /* ── Sync panel ── */
 .sync-dialog {
   display: flex;

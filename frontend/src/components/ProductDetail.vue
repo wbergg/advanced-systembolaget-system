@@ -1,11 +1,18 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import Button from 'primevue/button'
 import { updateNote, getComments, addComment, deleteComment, type Product, type Comment } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 
 const props = defineProps<{ product: Product }>()
 const emit = defineEmits<{ updated: [] }>()
+
+// Systembolaget redirects /<number> to the product's page. Products added by
+// hand may lack a real number.
+const systembolagetUrl = computed(() =>
+  /^\d+$/.test(props.product.productNumber ?? '')
+    ? `https://www.systembolaget.se/${props.product.productNumber}`
+    : '')
 
 const authStore = useAuthStore()
 const note = ref(props.product.note || '')
@@ -83,6 +90,7 @@ onMounted(loadComments)
       <p>
         <strong>Nr:</strong> {{ product.productNumber }}<br>
         <strong>Product ID:</strong> {{ product.productId }}
+        <template v-if="systembolagetUrl"><br><a :href="systembolagetUrl" target="_blank" rel="noopener">View on systembolaget.se <i class="pi pi-external-link" style="font-size: 0.75rem"></i></a></template>
         <span v-if="product.isOrganic" class="badge-organic" style="margin-left: 0.5rem">Organic</span>
         <span v-if="product.isNews" class="badge-news" style="margin-left: 0.5rem">New</span>
       </p>
